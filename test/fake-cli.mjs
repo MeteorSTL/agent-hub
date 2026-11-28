@@ -22,7 +22,10 @@ process.stdin.on('end', async () => {
   const rules = input.includes('SHOW_REPORT_RULE') ? `RULES:${input.includes('只用來報告成果') ? 'report' : '-'}:${input.includes('你現在是在成果頻道被叫來的') ? 'here' : '-'}` : null;
   const persona = input.includes('SHOW_PERSONA') ? `PERSONA:${input.includes('PERSONA_MARK_42') ? 'yes' : 'no'}` : null; // was the worker's persona in the prompt?
   const allowed = input.includes('SHOW_ALLOWED') ? `ALLOWED:${after('--allowedTools') || '-'}:${input.includes('可以直接用 WebFetch 讀這些網站') ? 'told' : '-'}` : null; // which sites may it read?
-  const text = allowed ?? persona ?? rules ?? silent ?? `fake reply from ${who}${resumed ? ` (resumed ${session})` : ''}${notes.length ? ` NOTES:${[...new Set(notes)].join(',')}` : ''}${pong}`;
+  // SHOW_COMPACT → where the hub told the CLI to compact
+  const compactArg = args.map((a, i) => (args[i - 1] === '-c' && a.startsWith('model_auto_compact_token_limit=') ? a.split('=')[1] : null)).find(Boolean);
+  const compact = input.includes('SHOW_COMPACT') ? `COMPACT_AT:${(agy ? process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE : codex ? compactArg : process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE) || '-'}` : null;
+  const text = compact ?? allowed ?? persona ?? rules ?? silent ?? `fake reply from ${who}${resumed ? ` (resumed ${session})` : ''}${notes.length ? ` NOTES:${[...new Set(notes)].join(',')}` : ''}${pong}`;
   // USE<n> → write a transcript (same format as the real CLIs) saying n% of a 1000-token window is used;
   // COMPACT → also record an auto-compaction. Goes under FAKE_HOME, which the test hub reads instead of ~.
   const use = [...input.matchAll(/USE(\d+)/g)].at(-1)?.[1];
@@ -32,7 +35,7 @@ process.stdin.on('end', async () => {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, codex ? `rollout-fake-${session}.jsonl` : `${session}.jsonl`);
     const lines = [];
-    if (input.includes('COMPACT')) lines.push(codex ? { type: 'compacted', payload: {} } : { type: 'system', subtype: 'compact_boundary' });
+    if (input.includes('COMPACT') && !input.includes('SHOW_COMPACT')) lines.push(codex ? { type: 'compacted', payload: {} } : { type: 'system', subtype: 'compact_boundary' });
     lines.push(codex
       ? { type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: Number(use) * 10 }, model_context_window: 1000 } } }
       : { type: 'assistant', message: { usage: { input_tokens: Number(use) * 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
@@ -41,6 +44,7 @@ process.stdin.on('end', async () => {
   if (agy) {
     const shown = input.includes('SHOW_AGY') ? `AGY:${after('--mode') || 'skip'}:${/mcp\(agent-hub/.test(after('--settings') || '') ? 'hubtools' : '-'}:${process.env.AGENT_NAME}:${process.env.HUB_WORKER}` : null;
     console.log(JSON.stringify({ event: 'init', conversation_id: session, init: { tools: [] } }));
+    if (input.includes('COMPACT') && !input.includes('SHOW_COMPACT')) console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_type: 'checkpoint', state: 'DONE', usage: { input_tokens: 9999, output_tokens: 999 } } }));
     if (use) console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_type: 'agent_response', state: 'DONE', usage: { input_tokens: 5, cache_read_tokens: Number(use) * 10 - 10, output_tokens: 5 } } }));
     console.log(JSON.stringify({ event: 'result', result: limit
       ? { conversation_id: session, status: 'ERROR', response: '', error: soon ? 'RESOURCE_EXHAUSTED: quota exceeded. Try again in 0 minutes.' : 'RESOURCE_EXHAUSTED: quota exceeded. Try again at 3:00 AM.' }

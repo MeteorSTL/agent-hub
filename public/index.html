@@ -744,7 +744,7 @@ async function editDispatch() {
   const memRows = mem.map((m) => {
     const bar = m.pct == null ? '' : `<div class="mbar"><i style="width:${Math.min(100, m.pct)}%;background:${m.pct >= 90 ? '#da373c' : m.pct >= 75 ? '#f0b232' : '#23a55a'}"></i></div>`;
     const size = m.used == null ? '讀不到用量' : `${tok(m.used)} / ${tok(m.window)}${m.pct != null ? `（${m.pct}%）` : ''}`;
-    return `<div class="mrow"><div class="wt"><b>${esc(m.worker)}</b> · #${esc(m.channel)}<small>${size} · 壓縮 ${m.compactions} 次 · ${esc(fmtTime(m.updated_at))}${m.busy ? ' · ⏳ 工作中' : ''}</small>${bar}</div>`
+    return `<div class="mrow"><div class="wt"><b>${esc(m.worker)}</b> · #${esc(m.channel)}<small>${size} · 壓縮 ${m.compactions}${d.clear_after ? ` / ${d.clear_after}` : ''} 次 · ${esc(fmtTime(m.updated_at))}${m.busy ? ' · ⏳ 工作中' : ''}</small>${bar}</div>`
       + `<button type="button" class="mbtn" data-memclear="${esc(m.worker)}" data-ch="${esc(m.channel)}" data-handoff="1" title="先請它寫交接筆記，再清除">整理後清除</button>`
       + `<button type="button" class="mbtn plain" data-memclear="${esc(m.worker)}" data-ch="${esc(m.channel)}" title="不寫交接筆記，直接忘掉">直接清除</button></div>`;
   }).join('');
@@ -757,12 +757,13 @@ async function editDispatch() {
       { key: 'workers', label: '派工員（點一下編輯）', type: 'html', html: `<div class="wlist">${rows || '<span class="muted" style="padding:6px">還沒有派工員</span>'}<button type="button" class="wadd" data-addworker>＋ 新增派工員</button></div>` },
       { key: 'auto_continue', label: '額度用完時，等重置後自動繼續', type: 'checkbox', value: d.auto_continue !== false, hint: '派工員做到一半額度用完時，會讀出重置時間，時間到了自動接著做（會在你不在時使用額度）。你先手動 @ 它，排程就會取消。' },
       { key: 'max_depth', label: 'AI 互相 @ 的接力上限（次數）', value: String(d.max_depth), placeholder: '例如 5', hint: '你 @ 一次就從 0 開始算；AI 每回覆一次 +1，算到上限就不再自動叫醒下一位。0 = AI 不能叫醒其他 AI；上限 100。' },
-      { key: 'auto_clear_pct', label: '記憶自動整理門檻（%）', value: String(d.auto_clear_pct ?? 0), placeholder: '例如 60', hint: '派工員在某個頻道的記憶用到這個 % 以上（或自動壓縮過）時，會自動「整理後清除」：先寫交接筆記，再從頭開始。只對專案頻道有效（交接筆記要寫在專案裡），其他頻道照舊只提醒。0 = 關閉；上限 95。' },
+      { key: 'compact_pct', label: '記憶壓縮門檻（%）', value: String(d.compact_pct ?? 0), placeholder: '例如 70', hint: '派工員的對話記憶用到這個 % 時，由它自己的指令列（Claude Code、Codex、agy）把較早的內容壓縮成摘要，繼續同一個對話；工作做到一半碰到也會壓縮。0 = 用指令列自己的時機（很晚才壓縮），並在用到 75%／90% 時提醒。範圍 10～95。' },
+      { key: 'clear_after', label: '壓縮幾次後整理並清除', value: String(d.clear_after ?? 0), placeholder: '例如 3', hint: '同一個對話壓縮到這個次數時，自動「整理後清除」：先寫交接筆記，再清除記憶從頭開始（壓縮越多次，較早的細節越模糊）。只對專案頻道有效，其他頻道只提醒。0 = 只壓縮、不清除；上限 20。' },
       { key: 'default_cwd', label: '不屬於專案的頻道用的工作資料夾', value: d.default_cwd },
-      { key: 'memory', label: '記憶（每位派工員在每個頻道各一份）', type: 'html', html: `<div class="mlist">${memRows || '<span class="muted" style="padding:6px">還沒有記憶。派工員第一次在某個頻道工作時才會建立；新頻道、新專案都是全新的記憶。</span>'}</div><small style="color:var(--faint)">達到上面的自動整理門檻時會自動整理；沒開自動整理（或不屬於專案的頻道），用量 75% 以上或自動壓縮過時頻道裡會出現 🧠 提醒。「整理後清除」會先請它寫交接筆記再忘掉，下次從頭開始時會讀到這份筆記。</small>${mem.length ? `<button type="button" class="memall" data-memall title="一次全部清掉、不寫交接筆記（交接筆記和訊息本身不受影響）">🗑 清除全部 ${mem.length} 份記憶…</button>` : ''}` },
+      { key: 'memory', label: '記憶（每位派工員在每個頻道各一份）', type: 'html', html: `<div class="mlist">${memRows || '<span class="muted" style="padding:6px">還沒有記憶。派工員第一次在某個頻道工作時才會建立；新頻道、新專案都是全新的記憶。</span>'}</div><small style="color:var(--faint)">用到上面的壓縮門檻時會自動壓縮；壓縮次數到了會自動整理（不屬於專案的頻道改成出現 🧠 提醒）。「整理後清除」會先請它寫交接筆記再忘掉，下次從頭開始時會讀到這份筆記。</small>${mem.length ? `<button type="button" class="memall" data-memall title="一次全部清掉、不寫交接筆記（交接筆記和訊息本身不受影響）">🗑 清除全部 ${mem.length} 份記憶…</button>` : ''}` },
     ],
     onSubmit: async (v) => {
-      await api('POST', '/api/dispatch', { enabled: v.enabled, auto_continue: v.auto_continue, max_depth: (() => { const n = Number(v.max_depth); if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error('接力上限請輸入 0～100 的整數'); return n; })(), auto_clear_pct: (() => { const n = Number(v.auto_clear_pct || 0); if (!Number.isInteger(n) || n < 0 || n > 95) throw new Error('自動整理門檻請輸入 0～95 的整數'); return n; })(), default_cwd: v.default_cwd });
+      await api('POST', '/api/dispatch', { enabled: v.enabled, auto_continue: v.auto_continue, max_depth: (() => { const n = Number(v.max_depth); if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error('接力上限請輸入 0～100 的整數'); return n; })(), compact_pct: (() => { const n = Number(v.compact_pct || 0); if (!Number.isInteger(n) || n < 0 || n > 95 || (n > 0 && n < 10)) throw new Error('記憶壓縮門檻請輸入 0 或 10～95 的整數'); return n; })(), clear_after: (() => { const n = Number(v.clear_after || 0); if (!Number.isInteger(n) || n < 0 || n > 20) throw new Error('壓縮幾次後整理請輸入 0～20 的整數'); return n; })(), default_cwd: v.default_cwd });
     },
   });
   const all = $('#dlgform').querySelector('[data-memall]');
@@ -809,7 +810,7 @@ function editWorker(w, d) {
       { key: 'effort', label: '推理強度', type: 'select', value: w?.effort || '', options: effortOpts(type), hint: '越高越聰明，但越慢、越耗用量' },
       { key: 'persona', label: '角色設定', type: 'textarea', rows: 4, value: w?.persona, placeholder: '例如：你是工作群裡的聊天助理 ChatGPT，負責討論點子、潤色文字、回答問題。不要寫程式或改檔案，回答口語、精簡。', hint: '每次叫它都會給它看，用來決定它是什麼角色、怎麼回話；留空 = 一般的工作成員' },
       { key: 'web_sites', label: '可以讀的網站', value: (w?.web_sites || []).join(', '), placeholder: '例如 make.fun, github.com（用逗號分開）', hint: '派工員在背景執行時沒有人能核准，平常讀網頁會被拒絕。列在這裡的網站可以直接讀（WebFetch），其他權限不變。權限是「完全放行」時不需要填' },
-      { key: 'ctx_limit', label: '記憶上限（token）', value: w?.ctx_limit ? String(w.ctx_limit) : '', placeholder: '例如 1000000', hint: 'agy 不會告訴 Hub 模型能記多少，所以填在這裡（用模型的上下文上限，例如 100 萬）。填了之後「記憶」會顯示用了幾 %，到達「記憶自動整理門檻」時也會自動寫交接筆記、清除記憶。留空 = 只顯示用量' },
+      { key: 'ctx_limit', label: '記憶上限（token）', value: w?.ctx_limit ? String(w.ctx_limit) : '', placeholder: '例如 1000000', hint: 'agy 不會告訴 Hub 模型能記多少，所以填在這裡（用模型的上下文上限，例如 100 萬），「記憶」才能顯示用了幾 %。壓縮和整理不受影響（agy 自己知道上限）。留空 = 只顯示用量' },
       { key: 'timeout_min', label: '單次最長時間（分鐘）', value: String(w?.timeout_min || 30) },
       { key: 'command', label: '執行檔路徑', value: w?.command, placeholder: detected(type) ? `自動找到：${detected(type)}` : '留空 = 自動尋找', hint: '留空會自動尋找。Claude Code 第一次使用前，要在終端機用它的執行檔跑一次 auth login 登入' },
     ].filter(Boolean),

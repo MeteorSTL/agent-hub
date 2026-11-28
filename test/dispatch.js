@@ -193,18 +193,20 @@ const gl = await gemSay('@gem 大事 SIMULATE_LIMIT');
 assert.match(gl, /額度用完/, 'quota errors count as a usage limit');
 await rest('POST', '/api/dispatch/cancel', { name: 'gem', channel: 'gemch' });
 // memory: agy reports tokens per run; the worker's ctx_limit is the size of its memory
-await rest('POST', '/api/dispatch', { auto_clear_pct: 60 });
+await rest('POST', '/api/dispatch', { compact_pct: 70, clear_after: 2 });
 await rest('POST', '/api/projects', { name: 'gemproj', author: 'boss' });
 assert.equal((await rest('POST', '/api/dispatch/worker', { name: 'gem', ctx_limit: '1,000' })).workers.find((w) => w.name === 'gem').ctx_limit, 1000);
 const gemMem = async () => (await rest('GET', '/api/dispatch/memory')).find((m) => m.worker === 'gem' && m.channel === 'gemproj');
-await gemSay('@gem USE30', 'gemproj');
-assert.deepEqual([(await gemMem()).used, (await gemMem()).window, (await gemMem()).pct], [300, 1000, 30], 'usage shown against the limit');
-const g80 = await rest('POST', '/api/messages', { channel: 'gemproj', author: 'boss', content: '@gem USE80' });
+assert.equal(await gemSay('@gem SHOW_COMPACT', 'gemproj'), 'COMPACT_AT:70%', 'agy is told where to compact');
+await gemSay('@gem USE30 COMPACT', 'gemproj');
+assert.deepEqual([(await gemMem()).used, (await gemMem()).window, (await gemMem()).pct, (await gemMem()).compactions], [300, 1000, 30, 1], 'usage against the limit (the compaction call itself not counted); one compaction');
+const g2 = await rest('POST', '/api/messages', { channel: 'gemproj', author: 'boss', content: '@gem USE40 COMPACT' });
 await sleep(6000);
-const g80msgs = await rest('GET', `/api/messages?channel=gemproj&after=${g80.id}`);
-assert.ok(g80msgs.some((m) => m.kind === 'system' && /gem[\s\S]*80%[\s\S]*自動整理的門檻（60%）/.test(m.content)), 'past the threshold: auto tidy-up announced');
-assert.ok(g80msgs.some((m) => m.author === 'gem' && /🧹 已清除/.test(m.content)), 'handoff run happened');
+const g2msgs = await rest('GET', `/api/messages?channel=gemproj&after=${g2.id}`);
+assert.ok(g2msgs.some((m) => m.kind === 'system' && /gem[\s\S]*壓縮 2 次[\s\S]*壓縮 2 次後整理/.test(m.content)), 'second compaction: auto tidy-up announced');
+assert.ok(g2msgs.some((m) => m.author === 'gem' && /🧹 已清除/.test(m.content)), 'handoff run happened');
 assert.equal(await gemMem(), undefined, 'memory cleared');
+await rest('POST', '/api/dispatch', { compact_pct: 0, clear_after: 0 });
 await rest('POST', '/api/dispatch/worker/delete', { name: 'gem' });
 
 step('可以讀的網站：只開放列出的網域給 WebFetch，並告訴派工員');
@@ -338,8 +340,13 @@ const q3 = await rest('POST', '/api/messages', { channel: 'notesproj', author: '
 await sleep(3000);
 assert.doesNotMatch((await rest('GET', `/api/messages?channel=notesproj&after=${q3.id}`)).find((m) => m.author === 'codex').content, /NOTES/, 'no repeats');
 
-step('記憶用量：75% / 90% 和自動壓縮時提醒一次；整理後清除');
-await rest('POST', '/api/dispatch', { auto_clear_pct: 0 }); // reminders only; auto tidy-up is tested below
+step('記憶用量：沒設壓縮門檻時 75% / 90% 提醒一次；整理後清除');
+await rest('POST', '/api/dispatch', { compact_pct: 0, clear_after: 0 }); // reminders only; compaction and tidy-up are tested below
+const replyIn = async (ch, content) => { // the worker's answer in that channel
+  const m = await rest('POST', '/api/messages', { channel: ch, author: 'boss', content });
+  await sleep(3000);
+  return (await rest('GET', `/api/messages?channel=${ch}&after=${m.id}`)).find((x) => x.kind !== 'system' && x.author !== 'boss')?.content;
+};
 await rest('POST', '/api/projects', { name: 'memproj', author: 'boss' });
 await rest('POST', '/api/dispatch/worker', { name: 'codex', enabled: true });
 const brain = async (content) => {
@@ -352,8 +359,9 @@ let mem = (await rest('GET', '/api/dispatch/memory')).find((m) => m.worker === '
 assert.equal(mem.pct, 50); assert.equal(mem.window, 1000);
 assert.match((await brain('@codex USE80'))[0] || '', /80%/);
 assert.deepEqual(await brain('@codex USE85'), [], 'warned once per level');
-const w92 = (await brain('@codex USE92 COMPACT'))[0] || '';
-assert.match(w92, /92%/); assert.match(w92, /壓縮 1 次/);
+assert.match((await brain('@codex USE92 COMPACT'))[0] || '', /92%/);
+assert.equal((await rest('GET', '/api/dispatch/memory')).find((m) => m.worker === 'codex' && m.channel === 'memproj').compactions, 1, 'compaction counted from the transcript');
+assert.equal(await replyIn('memproj', '@codex SHOW_COMPACT'), 'COMPACT_AT:-', 'no compaction point: the CLI decides');
 assert.match((await brain('@claude USE77'))[0] || '', /claude[\s\S]*77%/, 'claude: window from its own report');
 const clr = await rest('POST', '/api/dispatch/memory/clear', { name: 'codex', channel: 'memproj', handoff: true });
 assert.ok(clr.queued);
@@ -364,29 +372,35 @@ assert.ok(!(await rest('GET', '/api/dispatch/memory')).some((m) => m.worker === 
 await rest('POST', '/api/dispatch/memory/clear', { name: 'claude', channel: 'memproj' });
 assert.ok(!(await rest('GET', '/api/dispatch/memory')).some((m) => m.worker === 'claude' && m.channel === 'memproj'), 'claude memory gone');
 
-step('自動整理：記憶達到門檻（或自動壓縮過）就先寫交接筆記再清除；不屬於專案的頻道只提醒');
-assert.equal((await rest('POST', '/api/dispatch', { auto_clear_pct: 60 })).auto_clear_pct, 60);
+step('自動壓縮與整理：門檻交給指令列；壓縮到設定的次數就先寫交接筆記再清除；不屬於專案的頻道只提醒');
+let dc = await rest('POST', '/api/dispatch', { compact_pct: 70, clear_after: 2 });
+assert.deepEqual([dc.compact_pct, dc.clear_after, 'auto_clear_pct' in dc], [70, 2, false]);
 await rest('POST', '/api/projects', { name: 'autoproj', author: 'boss' });
 const memOf = async (ch) => (await rest('GET', '/api/dispatch/memory')).find((m) => m.worker === 'codex' && m.channel === ch);
-const a1 = await rest('POST', '/api/messages', { channel: 'autoproj', author: 'boss', content: '@codex USE40' });
+assert.equal(await replyIn('autoproj', '@claude SHOW_COMPACT'), 'COMPACT_AT:70', 'claude: percent by environment');
+const a1 = await rest('POST', '/api/messages', { channel: 'autoproj', author: 'boss', content: '@codex USE90' });
 await sleep(3000);
-assert.ok(await memOf('autoproj'), 'below threshold: memory kept');
-await rest('POST', '/api/messages', { channel: 'autoproj', author: 'boss', content: '@codex USE65' });
+assert.ok(await memOf('autoproj'), 'high usage alone: memory kept (the CLI compacts)');
+assert.equal(await replyIn('autoproj', '@codex SHOW_COMPACT'), 'COMPACT_AT:700', 'codex: tokens from the window it reported');
+await rest('POST', '/api/messages', { channel: 'autoproj', author: 'boss', content: '@codex USE20 COMPACT' });
+await sleep(3000);
+assert.equal((await memOf('autoproj'))?.compactions, 1, 'one compaction: memory kept');
+await rest('POST', '/api/messages', { channel: 'autoproj', author: 'boss', content: '@codex USE25 COMPACT' });
 await sleep(6000);
 const autoMsgs = await rest('GET', `/api/messages?channel=autoproj&after=${a1.id}`);
-assert.ok(autoMsgs.some((m) => m.kind === 'system' && /自動整理的門檻（60%）/.test(m.content)), 'announced');
+assert.ok(!autoMsgs.some((m) => m.content.startsWith('🧠')), 'no % reminders while the CLI compacts');
+assert.ok(autoMsgs.some((m) => m.kind === 'system' && /壓縮 2 次（設定是壓縮 2 次後整理）/.test(m.content)), 'announced');
 assert.ok(autoMsgs.some((m) => m.author === 'codex' && /🧹 已清除/.test(m.content)), 'handoff run happened');
 assert.ok(!(await memOf('autoproj')), 'memory cleared');
-await rest('POST', '/api/messages', { channel: 'autoproj', author: 'boss', content: '@codex USE10 COMPACT' });
-await sleep(6000);
-assert.ok(!(await memOf('autoproj')), 'an auto-compaction also triggers it');
-const loose = await rest('POST', '/api/messages', { channel: 'looseauto', author: 'boss', content: '@codex USE80' });
+const loose = await rest('POST', '/api/messages', { channel: 'looseauto', author: 'boss', content: '@codex USE30 COMPACT' });
+await sleep(3000);
+await rest('POST', '/api/messages', { channel: 'looseauto', author: 'boss', content: '@codex USE30 COMPACT' });
 await sleep(3000);
 assert.ok(await memOf('looseauto'), 'no project: memory kept');
-assert.ok((await rest('GET', `/api/messages?channel=looseauto&after=${loose.id}`)).some((m) => m.content.startsWith('🧠')), 'no project: reminder instead');
-await rest('POST', '/api/dispatch', { auto_clear_pct: 0 });
-assert.equal((await rest('POST', '/api/dispatch', { auto_clear_pct: 200 })).auto_clear_pct, 95, 'clamped');
-await rest('POST', '/api/dispatch', { auto_clear_pct: 0 });
+assert.equal((await rest('GET', `/api/messages?channel=looseauto&after=${loose.id}`)).filter((m) => m.content.startsWith('🧠')).length, 1, 'no project: one reminder instead');
+dc = await rest('POST', '/api/dispatch', { compact_pct: 5, clear_after: 99 });
+assert.deepEqual([dc.compact_pct, dc.clear_after], [10, 20], 'clamped');
+await rest('POST', '/api/dispatch', { compact_pct: 0, clear_after: 0 });
 
 step('@all 不會叫醒派工員');
 assert.deepEqual(await say('@all 大家好', 2500), []);

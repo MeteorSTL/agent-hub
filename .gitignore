@@ -1,0 +1,26 @@
+# Hub data: database, logs, per-worker MCP configs (your messages and settings live here)
+data/
+
+# test scratch
+tmp-test*/
+tmp-test-home/
+
+# art is not part of the repository: put your own in public/office-art/ (see its README.md)
+public/office-art/*
+!public/office-art/README.md
+art-src/
+頭貼/
+docs/*.png
+
+# desktop app build output and dependencies
+node_modules/
+desktop/dist/
+
+# backups and editor leftovers
+*.bak*
+*.log
+.DS_Store
+Thumbs.db
+
+# written by desktop/pack.js (holds this machine's hub path)
+desktop/app-config.json

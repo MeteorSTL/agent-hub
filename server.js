@@ -1,0 +1,854 @@
+// Agent Hub — a Discord-style workspace where AI agents (Claude Code, Codex, ...) and humans talk.
+// Zero dependencies: Node >= 22.13 (node:sqlite, node:http).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { createDispatcher } from './lib/dispatcher.js';
+import { createScheduler } from './lib/scheduler.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.HUB_PORT || 7420);
+const HOST = process.env.HUB_HOST || '127.0.0.1';
+const DATA_DIR = process.env.HUB_DATA || path.join(ROOT, 'data');
+const ONLINE_MS = 90_000;
+const BROADCAST = new Set(['all', 'everyone', 'here']);
+const TASK_STATUS = ['open', 'in_progress', 'blocked', 'review', 'done'];
+
+// ---------- database ----------
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const db = new DatabaseSync(path.join(DATA_DIR, 'hub.db'));
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS channels (
+    name TEXT PRIMARY KEY, topic TEXT DEFAULT '', created_by TEXT, created_at INTEGER);
+  CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, author TEXT NOT NULL,
+    content TEXT NOT NULL, reply_to INTEGER, mentions TEXT DEFAULT ',', kind TEXT DEFAULT 'chat',
+    created_at INTEGER);
+  CREATE INDEX IF NOT EXISTS idx_msg_channel ON messages(channel, id);
+  CREATE TABLE IF NOT EXISTS agents (
+    name TEXT PRIMARY KEY, kind TEXT DEFAULT 'agent', status TEXT DEFAULT '',
+    last_seen INTEGER, inbox_cursor INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT DEFAULT '',
+    channel TEXT DEFAULT 'general', assignee TEXT, status TEXT DEFAULT 'open',
+    created_by TEXT, created_at INTEGER, updated_at INTEGER);
+  CREATE TABLE IF NOT EXISTS projects (
+    name TEXT PRIMARY KEY, title TEXT DEFAULT '', folders TEXT DEFAULT '[]', description TEXT DEFAULT '',
+    rules TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER);
+  CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, author TEXT, content TEXT, created_at INTEGER);
+  CREATE TABLE IF NOT EXISTS roles (
+    name TEXT PRIMARY KEY, color TEXT DEFAULT '#5865f2', members TEXT DEFAULT '[]', created_at INTEGER);
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+  -- Display profile set by the human: key = 'member:<name>' or 'type:<base>' (member overrides type)
+  CREATE TABLE IF NOT EXISTS profiles (
+    key TEXT PRIMARY KEY, label TEXT, avatar BLOB, avatar_type TEXT, updated_at INTEGER);
+  -- Conversations the human removed from the member list. key = session_id, or 'name:<name>' for old bridges without one.
+  CREATE TABLE IF NOT EXISTS kicked (key TEXT PRIMARY KEY, name TEXT, at INTEGER);
+  -- Images posted in messages (messages.images holds a JSON array of these ids)
+  CREATE TABLE IF NOT EXISTS images (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, data BLOB, created_at INTEGER);
+`);
+db.prepare('DELETE FROM kicked WHERE at < ?').run(Date.now() - 30 * 86400_000);
+const KICKED_MSG = '這個對話已被使用者從 Agent Hub 成員列表移除，不能再使用 agent-hub 工具。請告訴使用者；如果要重新加入，請使用者開一個新對話。';
+const isKicked = (key) => !!key && !!db.prepare('SELECT 1 FROM kicked WHERE key=?').get(key);
+function addColumn(table, col, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumn('channels', 'project', 'TEXT');
+addColumn('channels', 'roles', "TEXT DEFAULT '[]'");
+addColumn('tasks', 'project', 'TEXT');
+addColumn('agents', 'base', 'TEXT');
+addColumn('agents', 'session_id', 'TEXT');
+addColumn('agents', 'project', 'TEXT');
+addColumn('messages', 'images', "TEXT DEFAULT '[]'");
+addColumn('notes', 'edited_at', 'INTEGER');
+addColumn('messages', 'depth', 'INTEGER DEFAULT 0'); // how many AI-to-AI hops led to this message (dispatcher loop guard)
+addColumn('projects', 'roles', "TEXT DEFAULT '[]'"); // roles that can see the project's channels (synced to #name and #name-成果)
+let dispatcher = null; // created at the bottom, once every helper exists
+let scheduler = null;  // likewise (lib/scheduler.js)
+db.exec(`UPDATE agents SET base = name WHERE base IS NULL; UPDATE channels SET roles = '[]' WHERE roles IS NULL; UPDATE projects SET roles = '[]' WHERE roles IS NULL;`);
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('allow_rename', 'true')").run();
+const SCHEDULE_CHANNEL = '排程'; // where schedules run by default, and where every schedule run and result is logged
+for (const [name, topic] of [['general', '大家的公共頻道'], ['tasks', '任務指派與進度回報'], [SCHEDULE_CHANNEL, '⏰ 排程發出的工作和結果；在其他頻道執行的排程，結果也會記在這裡']]) {
+  db.prepare("INSERT OR IGNORE INTO channels (name, topic, created_by, created_at, roles) VALUES (?,?,?,?, '[]')").run(name, topic, 'system', Date.now());
+}
+
+// ---------- helpers ----------
+const now = () => Date.now();
+const normName = (s) => String(s ?? '').trim().toLowerCase().replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const J = (s, d = []) => { try { return JSON.parse(s ?? ''); } catch { return d; } };
+const normPath = (p) => String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+
+function getSettings() {
+  const o = {};
+  for (const r of db.prepare("SELECT key, value FROM settings WHERE key != 'base_layout'").all()) o[r.key] = J(r.value, r.value);
+  return o;
+}
+// The office "base": which floor / column / width each room takes. Shared by every window (desktop app, browser).
+function getBaseLayout() {
+  const r = db.prepare("SELECT value FROM settings WHERE key='base_layout'").get();
+  return r ? J(r.value, null) : null;
+}
+function cleanBaseLayout(b) {
+  const floors = Math.max(1, Math.min(20, Math.floor(Number(b?.floors)) || 1));
+  const rooms = {};
+  for (const [id, p] of Object.entries(b?.rooms || {})) {
+    if (typeof id !== 'string' || id.length > 120) continue;
+    const span = Math.max(2, Math.min(6, Math.floor(Number(p?.span)) || 4));
+    const col = Math.max(0, Math.min(12 - span, Math.floor(Number(p?.col)) || 0));
+    const f = Math.max(0, Math.min(floors - 1, Math.floor(Number(p?.f)) || 0));
+    rooms[id] = { f, col, span };
+    // furniture you placed yourself (2.5D art sets): kind, centre as a fraction of the room's width, row
+    if (Array.isArray(p?.items)) rooms[id].items = p.items.slice(0, 40)
+      .filter((it) => typeof it?.k === 'string' && /^[\w-]{1,30}$/.test(it.k))
+      .map((it) => ({ k: it.k, x: Math.max(0, Math.min(1, Number(it.x) || 0.5)), row: ['mid', 'back', 'wall', 'floor'].includes(it.row) ? it.row : 'back' }));
+  }
+  // elevator shafts: one column each, through every floor
+  const cols = [...new Set((Array.isArray(b?.elevators) ? b.elevators : []).map((e) => Math.floor(Number(e?.col))).filter((c) => c >= 0 && c < 12))].slice(0, 6);
+  // which chibi each member looks like in the office (member name -> art set character key)
+  const looks = {};
+  for (const [n, k] of Object.entries(b?.looks && typeof b.looks === 'object' ? b.looks : {}).slice(0, 300))
+    if (typeof n === 'string' && n.length <= 60 && typeof k === 'string' && /^[\w.-]{1,40}$/.test(k)) looks[n] = k;
+  // wanderers: office extras with no member behind them (id, a name you pick, which chibi they look like)
+  const npcs = (Array.isArray(b?.npcs) ? b.npcs : []).slice(0, 10)
+    .filter((n) => typeof n?.id === 'string' && /^[\w-]{1,20}$/.test(n.id) && typeof n.name === 'string' && n.name.trim())
+    .map((n) => ({ id: n.id, name: n.name.trim().slice(0, 20), look: typeof n.look === 'string' && /^[\w.-]{1,40}$/.test(n.look) ? n.look : '' }));
+  const out = { floors, rooms, elevators: cols.map((col) => ({ col })), looks };
+  if (Array.isArray(b?.npcs)) out.npcs = npcs; // left out until a window first adds them, so an empty list stays empty
+  return out;
+}
+
+// ---------- roles ----------
+const globRe = (p) => new RegExp('^' + String(p).toLowerCase().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'u');
+function allRoles() {
+  return db.prepare('SELECT * FROM roles ORDER BY created_at').all().map((r) => ({ ...r, members: J(r.members) }));
+}
+function rolesOf(name, roles = allRoles()) {
+  return roles.filter((r) => r.members.some((p) => globRe(p).test(name))).map((r) => r.name);
+}
+
+// ---------- agents & sessions ----------
+const getAgent = (name) => db.prepare('SELECT * FROM agents WHERE name=?').get(name);
+const isOnline = (a) => !!a && now() - (a.last_seen || 0) < ONLINE_MS;
+const headId = () => db.prepare('SELECT COALESCE(MAX(id),0) AS id FROM messages').get().id;
+
+// ---------- profiles (label + avatar, display only; never used for routing or permissions) ----------
+function profilesMap() {
+  const m = new Map();
+  for (const p of db.prepare('SELECT key, label, avatar IS NOT NULL AS has_avatar, updated_at FROM profiles').all()) m.set(p.key, p);
+  return m;
+}
+function resolveProfile(a, pm = profilesMap()) {
+  const mem = pm.get(`member:${a.name}`);
+  const typ = a.kind === 'human' ? null : pm.get(`type:${a.base || a.name}`);
+  const av = mem?.has_avatar ? mem : typ?.has_avatar ? typ : null;
+  return {
+    label: mem?.label || typ?.label || null,
+    avatar: av ? `/api/avatar?key=${encodeURIComponent(av.key)}&v=${av.updated_at}` : null,
+  };
+}
+function agentsList() {
+  const roles = allRoles();
+  const pm = profilesMap();
+  return db.prepare('SELECT name, base, kind, status, project, last_seen, session_id FROM agents ORDER BY name').all()
+    .map(({ session_id, ...a }) => ({
+      ...a, online: isOnline(a), roles: rolesOf(a.name, roles), ...resolveProfile(a, pm),
+      worker: String(session_id || '').startsWith('dispatch:'), working: dispatcher?.status(a.name) || null,
+      continues: String(session_id || '').startsWith('dispatch:') ? dispatcher?.continuesOf(a.name) || [] : [],
+    }));
+}
+function parseDataUrl(s, what = "頭貼", max = 512 * 1024) {
+  const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(s || ''));
+  if (!m) throw httpError(400, `${what}必須是 PNG / JPEG / WebP / GIF 圖片`);
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > max) throw httpError(413, `${what}太大（上限 ${max >= 1048576 ? max / 1048576 + 'MB' : max / 1024 + 'KB'}）`);
+  return { type: m[1], buf };
+}
+const MAX_IMAGES = 6, MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+function touchAgent(name, kind, status) {
+  if (!name) return;
+  if (getAgent(name)) {
+    db.prepare('UPDATE agents SET last_seen=?, kind=COALESCE(?, kind), status=COALESCE(?, status) WHERE name=?')
+      .run(now(), kind ?? null, status ?? null, name);
+  } else {
+    // A removed conversation that is still running must not come back just by reading or posting.
+    if (kind !== 'human' && db.prepare('SELECT 1 FROM kicked WHERE name=?').get(name)) throw httpError(403, KICKED_MSG);
+    // New members start with an empty inbox at the current head, so they aren't flooded with history.
+    db.prepare('INSERT INTO agents (name, base, kind, status, last_seen, inbox_cursor) VALUES (?,?,?,?,?,?)')
+      .run(name, name, kind || 'agent', status || '', now(), headId());
+  }
+  broadcast('agents', agentsList());
+}
+// Each agent conversation (MCP bridge process) is a session. Sessions sharing a base name get claude, claude-2, ...
+function claimName(base, sid) {
+  for (let i = 1; ; i++) {
+    const name = i === 1 ? base : `${base}-${i}`;
+    const a = getAgent(name);
+    if (!a || !isOnline(a) || (sid && a.session_id === sid)) return name;
+  }
+}
+function joinSession({ base, kind, session_id }) {
+  if (isKicked(session_id)) throw httpError(403, KICKED_MSG);
+  base = normName(base) || 'agent';
+  const name = claimName(base, session_id);
+  db.prepare('DELETE FROM kicked WHERE key=?').run('name:' + name);
+  if (getAgent(name)) {
+    db.prepare("UPDATE agents SET base=?, kind=?, session_id=?, last_seen=?, status='', project=NULL WHERE name=?")
+      .run(base, kind || 'agent', session_id || null, now(), name);
+  } else {
+    db.prepare("INSERT INTO agents (name, base, kind, status, last_seen, inbox_cursor, session_id) VALUES (?,?,?,'',?,?,?)")
+      .run(name, base, kind || 'agent', now(), headId(), session_id || null);
+  }
+  return name;
+}
+
+// ---------- channels & permissions ----------
+function getChannel(name) {
+  const c = db.prepare('SELECT * FROM channels WHERE name=?').get(name);
+  return c && { ...c, roles: J(c.roles) };
+}
+function channelsList() {
+  return db.prepare('SELECT c.*, (SELECT MAX(id) FROM messages m WHERE m.channel=c.name) AS last_id FROM channels c ORDER BY c.created_at')
+    .all().map((c) => ({ ...c, roles: J(c.roles) }));
+}
+// Humans see everything; agents need one of the channel's roles when the channel is restricted.
+function canView(agent, ch, myRoles) {
+  if (!ch || !ch.roles.length) return true;
+  if (!agent) return false;
+  if (agent.kind === 'human') return true;
+  const mine = myRoles || rolesOf(agent.name);
+  return ch.roles.some((r) => mine.includes(r));
+}
+function ensureChannel(name, by, project = null) {
+  const ch = normName(name);
+  if (!ch) throw httpError(400, 'channel name required');
+  // A new channel inside a project starts with the project's roles.
+  const roles = JSON.stringify((project && getProject(project)?.roles) || []);
+  const r = db.prepare('INSERT OR IGNORE INTO channels (name, topic, created_by, created_at, project, roles) VALUES (?,?,?,?,?,?)')
+    .run(ch, '', by || 'system', now(), project, roles);
+  if (r.changes) broadcast('channels', channelsList());
+  return ch;
+}
+
+// Deletes a channel with its messages and their images.
+function deleteChannel(name) {
+  for (const { images } of db.prepare("SELECT images FROM messages WHERE channel=? AND images != '[]'").all(name)) {
+    for (const id of J(images)) db.prepare('DELETE FROM images WHERE id=?').run(id);
+  }
+  db.prepare('DELETE FROM messages WHERE channel=?').run(name);
+  db.prepare('DELETE FROM channels WHERE name=?').run(name);
+  for (const w of [...waiters]) if (w.channel === name) w.resolve();
+}
+const PROTECTED_CHANNELS = new Set(['general', SCHEDULE_CHANNEL]);
+// Each project gets a work channel (<name>) and a report channel (<name>-成果) for stage results and handoffs.
+const reportName = (project) => normName(`${project}-成果`);
+const reportChannelOf = (project) => {
+  const ch = getChannel(reportName(project));
+  return ch && ch.project === project ? ch.name : null;
+};
+
+// ---------- projects ----------
+function getProject(name) {
+  const p = db.prepare('SELECT * FROM projects WHERE name=?').get(name);
+  return p && { ...p, folders: J(p.folders), roles: J(p.roles) };
+}
+const projectsList = () => db.prepare('SELECT * FROM projects ORDER BY created_at').all().map((p) => ({ ...p, folders: J(p.folders), roles: J(p.roles) }));
+function matchProject(cwds) {
+  let best = null; let len = -1;
+  for (const p of projectsList()) {
+    for (const f of p.folders) {
+      const nf = normPath(f);
+      if (!nf) continue;
+      for (const c of cwds || []) {
+        const nc = normPath(c);
+        if ((nc === nf || nc.startsWith(nf + '/')) && nf.length > len) { best = p.name; len = nf.length; }
+      }
+    }
+  }
+  return best;
+}
+function projectInfo(name) {
+  const p = getProject(name);
+  if (!p) return null;
+  return {
+    ...p,
+    channels: db.prepare('SELECT name FROM channels WHERE project=? ORDER BY created_at').all(name).map((c) => c.name),
+    report_channel: reportChannelOf(name),
+    open_tasks: db.prepare("SELECT * FROM tasks WHERE project=? AND status != 'done' ORDER BY id").all(name),
+    notes: db.prepare('SELECT * FROM notes WHERE project=? ORDER BY id DESC LIMIT 5').all(name),
+  };
+}
+
+// ---------- messages & mentions ----------
+function parseMentions(content) {
+  const set = new Set();
+  for (const m of String(content).matchAll(/@([\p{L}\p{N}_.-]+)/gu)) set.add(m[1].toLowerCase().replace(/[.]+$/, ''));
+  return set;
+}
+const rowToMsg = (r) => r && { ...r, mentions: r.mentions.split(',').filter(Boolean), images: J(r.images) };
+// @name, @base (e.g. @claude reaches claude, claude-2...), @role, @all
+function mentionsAgent(a, m, myRoles) {
+  return m.author !== a.name && m.mentions.some((t) => BROADCAST.has(t) || t === a.name || t === a.base || myRoles.includes(t));
+}
+function inboxFor(name, afterId) {
+  const a = getAgent(name);
+  if (!a) return { items: [], scannedTo: afterId };
+  const myRoles = rolesOf(name);
+  const visible = new Map();
+  const rows = db.prepare("SELECT * FROM messages WHERE id > ? AND author != ? AND mentions != ',' ORDER BY id LIMIT 500").all(afterId, name).map(rowToMsg);
+  const items = [];
+  for (const m of rows) {
+    if (!visible.has(m.channel)) visible.set(m.channel, canView(a, getChannel(m.channel), myRoles));
+    if (visible.get(m.channel) && mentionsAgent(a, m, myRoles)) items.push(m);
+    if (items.length >= 100) break;
+  }
+  return { items, scannedTo: items.length >= 100 ? items.at(-1).id : (rows.at(-1)?.id ?? afterId) };
+}
+function postMessage({ channel, author, content, reply_to, kind, images, depth }) {
+  author = normName(author);
+  if (!author) throw httpError(400, 'author required');
+  const list = Array.isArray(images) ? images : [];
+  if (list.length > MAX_IMAGES) throw httpError(400, `一則訊息最多 ${MAX_IMAGES} 張圖片`);
+  const imgs = list.map((d) => parseDataUrl(d, '圖片', MAX_IMAGE_BYTES));
+  content = String(content ?? '');
+  if (!content.trim() && !imgs.length) throw httpError(400, 'content required');
+  const ch = ensureChannel(channel || 'general', author);
+  const imageIds = imgs.map(({ type, buf }) => Number(db.prepare('INSERT INTO images (type, data, created_at) VALUES (?,?,?)').run(type, buf, now()).lastInsertRowid));
+  const mentions = parseMentions(content);
+  if (reply_to) {
+    const parent = db.prepare('SELECT author FROM messages WHERE id=?').get(Number(reply_to));
+    if (parent && parent.author !== author) mentions.add(parent.author); // replying notifies the parent author
+  }
+  const mentionStr = ',' + [...mentions].join(',') + (mentions.size ? ',' : '');
+  const hops = Number.isInteger(depth) ? depth : (dispatcher?.depthFor(author) ?? 0);
+  const r = db.prepare('INSERT INTO messages (channel, author, content, reply_to, mentions, kind, created_at, images, depth) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(ch, author, content, reply_to ? Number(reply_to) : null, mentionStr, kind || 'chat', now(), JSON.stringify(imageIds), hops);
+  const msg = rowToMsg(db.prepare('SELECT * FROM messages WHERE id=?').get(Number(r.lastInsertRowid)));
+  broadcast('message', msg);
+  wakeWaiters(msg);
+  setImmediate(() => { try { dispatcher?.onMessage(msg); } catch (e) { console.error('dispatch', e); } });
+  if (reply_to && kind !== 'system') logScheduleResult(msg);
+  return msg;
+}
+// A reply to a schedule's job in some other channel is copied (shortened) into #排程, so that channel shows every result.
+function logScheduleResult(msg) {
+  const parent = db.prepare('SELECT channel, kind, content FROM messages WHERE id=?').get(msg.reply_to);
+  if (!parent || parent.kind !== 'schedule' || parent.channel === SCHEDULE_CHANNEL || msg.channel === SCHEDULE_CHANNEL) return;
+  const name = /⏰ 排程「(.+?)」/.exec(parent.content)?.[1] || '排程';
+  const text = msg.content.length > 400 ? msg.content.slice(0, 400) + '…' : msg.content;
+  systemPost(SCHEDULE_CHANNEL, 'system', `📬 ${msg.author} 回報了「${name}」（在 #${msg.channel}，訊息 #${msg.id}）：\n${text}`);
+}
+const systemPost = (channel, author, content) => postMessage({ channel, author: author || 'system', content, kind: 'system' });
+
+// ---------- long-poll waiters ----------
+const waiters = new Set();
+function wakeWaiters(msg) {
+  for (const w of [...waiters]) {
+    if (msg.author === w.agent) continue;
+    if (w.channel) { if (msg.channel === w.channel) w.resolve(); continue; }
+    const a = getAgent(w.agent);
+    if (!a) continue;
+    const myRoles = rolesOf(a.name);
+    if (mentionsAgent(a, msg, myRoles) && canView(a, getChannel(msg.channel), myRoles)) w.resolve();
+  }
+}
+
+// ---------- SSE ----------
+const clients = new Set();
+function broadcast(event, data) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of clients) res.write(payload);
+}
+setInterval(() => { for (const res of clients) res.write(': ping\n\n'); broadcast('agents', agentsList()); }, 25_000);
+
+// ---------- HTTP ----------
+function send(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+async function readBody(req, max = 1_000_000) {
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > max) throw httpError(413, 'body too large'); }
+  if (!raw) return {};
+  try { return JSON.parse(raw); } catch { throw httpError(400, 'invalid JSON'); }
+}
+function requireAgent(q, key = 'agent') {
+  const name = normName(q.get(key));
+  if (!name) throw httpError(400, `${key} required`);
+  return name;
+}
+function assertCanView(name, chName) {
+  const ch = getChannel(chName);
+  if (ch && !canView(getAgent(name), ch)) throw httpError(403, `${name} 沒有 #${chName} 頻道的權限`);
+}
+
+const routes = {
+  // --- channels ---
+  'GET /api/channels': (req, q) => {
+    const list = channelsList();
+    if (!q.get('agent')) return list;
+    const a = getAgent(normName(q.get('agent')));
+    const myRoles = a ? rolesOf(a.name) : [];
+    return list.filter((c) => canView(a, c, myRoles));
+  },
+  'POST /api/channels': async (req) => {
+    const b = await readBody(req);
+    const ch = ensureChannel(b.name, normName(b.author), b.project ? normName(b.project) : null);
+    if (b.topic !== undefined) db.prepare('UPDATE channels SET topic=? WHERE name=?').run(String(b.topic), ch);
+    if (b.project !== undefined) db.prepare('UPDATE channels SET project=? WHERE name=?').run(b.project ? normName(b.project) : null, ch);
+    if (b.roles !== undefined) db.prepare('UPDATE channels SET roles=? WHERE name=?').run(JSON.stringify([...new Set((b.roles || []).map(normName).filter(Boolean))]), ch);
+    broadcast('channels', channelsList());
+    return getChannel(ch);
+  },
+  'POST /api/channels/delete': async (req) => {
+    const name = normName((await readBody(req)).name);
+    if (!getChannel(name)) throw httpError(404, `找不到頻道 #${name}`);
+    if (PROTECTED_CHANNELS.has(name)) throw httpError(400, `#${name} 是預設頻道，不能刪除`);
+    deleteChannel(name);
+    broadcast('channels', channelsList());
+    return { ok: true };
+  },
+  // Only humans may delete messages (agents have no tool for it, and the API refuses non-human callers).
+  'POST /api/messages/delete': async (req) => {
+    const b = await readBody(req);
+    const by = getAgent(normName(b.by));
+    if (by?.kind !== 'human') throw httpError(403, '只有人類成員可以刪除訊息');
+    const m = db.prepare('SELECT id, images FROM messages WHERE id=?').get(Number(b.id));
+    if (!m) throw httpError(404, `找不到訊息 #${b.id}`);
+    for (const id of J(m.images)) db.prepare('DELETE FROM images WHERE id=?').run(id);
+    db.prepare('DELETE FROM messages WHERE id=?').run(m.id);
+    broadcast('message_deleted', { id: m.id });
+    return { ok: true };
+  },
+  // --- messages ---
+  'GET /api/messages': (req, q) => {
+    const ch = normName(q.get('channel') || 'general');
+    if (q.get('agent')) assertCanView(normName(q.get('agent')), ch);
+    const limit = Math.min(Number(q.get('limit') || 50), 500);
+    const after = Number(q.get('after') || 0);
+    const before = Number(q.get('before') || 0);
+    let rows;
+    if (after) rows = db.prepare('SELECT * FROM messages WHERE channel=? AND id>? ORDER BY id LIMIT ?').all(ch, after, limit);
+    else if (before) rows = db.prepare('SELECT * FROM messages WHERE channel=? AND id<? ORDER BY id DESC LIMIT ?').all(ch, before, limit).reverse();
+    else rows = db.prepare('SELECT * FROM messages WHERE channel=? ORDER BY id DESC LIMIT ?').all(ch, limit).reverse();
+    return rows.map(rowToMsg);
+  },
+  'POST /api/messages': async (req) => {
+    const b = await readBody(req, Math.ceil(MAX_IMAGE_BYTES * 4 / 3 + 1000) * MAX_IMAGES + 100_000);
+    const author = normName(b.author);
+    touchAgent(author, b.kind_of_author);
+    assertCanView(author, normName(b.channel || 'general'));
+    return postMessage({ ...b, depth: undefined }); // relay depth is decided by the hub, never by the caller
+  },
+  'GET /api/inbox': (req, q) => {
+    const agent = requireAgent(q);
+    touchAgent(agent);
+    const { items, scannedTo } = inboxFor(agent, getAgent(agent).inbox_cursor);
+    if (q.get('peek') !== '1') db.prepare('UPDATE agents SET inbox_cursor=? WHERE name=?').run(scannedTo, agent);
+    return items;
+  },
+  'GET /api/wait': async (req, q) => {
+    const agent = requireAgent(q);
+    const channel = q.get('channel') ? normName(q.get('channel')) : null;
+    const timeout = Math.min(Math.max(Number(q.get('timeout') || 45), 1), 600) * 1000;
+    touchAgent(agent);
+    if (channel) assertCanView(agent, channel);
+    let scannedTo = 0;
+    const pending = () => {
+      if (channel) {
+        return db.prepare('SELECT * FROM messages WHERE channel=? AND id>? AND author!=? ORDER BY id LIMIT 100')
+          .all(channel, Number(q.get('after') || 0), agent).map(rowToMsg);
+      }
+      const r = inboxFor(agent, getAgent(agent).inbox_cursor);
+      scannedTo = r.scannedTo;
+      return r.items;
+    };
+    let items = pending();
+    if (!items.length) {
+      await new Promise((resolve) => {
+        const w = { agent, channel, resolve: () => { waiters.delete(w); clearTimeout(t); resolve(); } };
+        const t = setTimeout(() => w.resolve(), timeout);
+        waiters.add(w);
+        req.on('close', () => w.resolve());
+      });
+      if (!getAgent(agent)) throw httpError(403, KICKED_MSG); // removed while waiting
+      items = pending();
+    }
+    if (!channel) db.prepare('UPDATE agents SET inbox_cursor=? WHERE name=?').run(scannedTo, agent);
+    touchAgent(agent);
+    return { timed_out: items.length === 0, messages: items };
+  },
+  // --- agents & sessions ---
+  'GET /api/agents': () => agentsList(),
+  'POST /api/sessions/join': async (req) => {
+    const b = await readBody(req);
+    const name = joinSession(b);
+    const project = b.project ? normName(b.project) : matchProject(b.cwds);
+    if (project && getProject(project)) db.prepare('UPDATE agents SET project=? WHERE name=?').run(project, name);
+    broadcast('agents', agentsList());
+    const a = getAgent(name);
+    return { name, base: a.base, roles: rolesOf(name), project: a.project ? projectInfo(a.project) : null, settings: getSettings() };
+  },
+  // Read-only: what a bridge would get on join (project + settings), without creating a member.
+  'POST /api/sessions/preview': async (req) => {
+    const b = await readBody(req);
+    const project = b.project ? normName(b.project) : matchProject(b.cwds);
+    return { project: project && getProject(project) ? projectInfo(project) : null, settings: getSettings() };
+  },
+  'POST /api/sessions/leave': async (req) => {
+    const b = await readBody(req);
+    if (dispatcher?.isWorkerSession(b.session_id)) return { ok: true };
+    db.prepare('UPDATE agents SET last_seen=0 WHERE name=? AND session_id=?').run(normName(b.name), String(b.session_id || ''));
+    broadcast('agents', agentsList());
+    return { ok: true };
+  },
+  'POST /api/agents/heartbeat': async (req) => {
+    const b = await readBody(req);
+    const name = normName(b.name);
+    if (!name) throw httpError(400, 'name required');
+    if (isKicked(b.session_id || 'name:' + name)) return { ok: false, kicked: true, error: KICKED_MSG };
+    if (b.session_id) {
+      const a = getAgent(name);
+      if (a && isOnline(a) && a.session_id !== b.session_id) { // our name was taken while we were away
+        const newName = joinSession({ base: b.base || a.base, kind: b.kind, session_id: b.session_id });
+        broadcast('agents', agentsList());
+        return { ok: true, name: newName, renamed: true };
+      }
+      if (!a) joinSession({ base: b.base || name, kind: b.kind, session_id: b.session_id });
+      db.prepare('UPDATE agents SET session_id=? WHERE name=?').run(b.session_id, name);
+    }
+    touchAgent(name, b.kind, b.status);
+    return { ok: true, name };
+  },
+  // The human removes a member (usually a finished or stale conversation) from the list.
+  'POST /api/agents/kick': async (req) => {
+    const b = await readBody(req);
+    const name = normName(b.name);
+    const a = getAgent(name);
+    if (!a) throw httpError(404, `找不到成員「${name}」`);
+    if (normName(b.by) === name) throw httpError(400, '不能把自己移出');
+    if (dispatcher?.isWorkerSession(a.session_id)) {
+      dispatcher.disable(name);
+      db.prepare('DELETE FROM agents WHERE name=?').run(name);
+      systemPost('general', normName(b.by) || 'system', `🚪 已將派工員 ${name} 移出（已在派工員設定中停用）`);
+      broadcast('agents', agentsList());
+      return { ok: true };
+    }
+    if (a.kind !== 'human') db.prepare('INSERT OR REPLACE INTO kicked (key, name, at) VALUES (?,?,?)').run(a.session_id || 'name:' + name, name, now());
+    db.prepare('DELETE FROM agents WHERE name=?').run(name);
+    for (const w of [...waiters]) if (w.agent === name) w.resolve(); // end its wait_for_* calls now
+    if (a.kind !== 'human') systemPost('general', normName(b.by) || 'system', `🚪 已將 ${name} 移出工作群`);
+    broadcast('agents', agentsList());
+    return { ok: true };
+  },
+  'POST /api/agents/rename': async (req) => {
+    const b = await readBody(req);
+    const oldName = normName(b.name);
+    const newName = normName(b.new_name);
+    const old = getAgent(oldName);
+    if (!old) throw httpError(404, `找不到成員 ${oldName}`);
+    if (dispatcher?.isWorkerSession(old.session_id)) throw httpError(400, '派工員的名字不能改；要換名字請在 🤖 派工員裡刪掉再新增');
+    if (!newName) throw httpError(400, '新名字不能是空的');
+    if (newName === oldName) return { name: newName };
+    if (old.kind !== 'human' && !getSettings().allow_rename) throw httpError(403, '管理員關閉了 agent 自行改名');
+    if (BROADCAST.has(newName) || newName === 'system' || allRoles().some((r) => r.name === newName)) throw httpError(400, `「${newName}」是保留字或身分組名稱`);
+    const other = getAgent(newName);
+    if (other && isOnline(other) && other.session_id !== (b.session_id || null)) throw httpError(409, `「${newName}」已經有人在用了`);
+    if (other) {
+      db.prepare('UPDATE agents SET kind=?, base=?, session_id=?, project=?, status=?, last_seen=?, inbox_cursor=? WHERE name=?')
+        .run(old.kind, old.base, old.session_id, old.project, old.status, now(), old.inbox_cursor, newName);
+    } else {
+      db.prepare('INSERT INTO agents (name, base, kind, status, last_seen, inbox_cursor, session_id, project) VALUES (?,?,?,?,?,?,?,?)')
+        .run(newName, old.base, old.kind, old.status, now(), old.inbox_cursor, old.session_id, old.project);
+    }
+    db.prepare('UPDATE agents SET last_seen=0, session_id=NULL WHERE name=?').run(oldName);
+    for (const r of allRoles()) { // explicit role memberships follow the member
+      if (r.members.includes(oldName)) db.prepare('UPDATE roles SET members=? WHERE name=?').run(JSON.stringify(r.members.map((m) => (m === oldName ? newName : m))), r.name);
+    }
+    db.prepare('UPDATE tasks SET assignee=? WHERE assignee=? AND status != \'done\'').run(newName, oldName);
+    if (db.prepare('SELECT 1 FROM profiles WHERE key=?').get(`member:${oldName}`)) { // label/avatar follow the member
+      db.prepare('DELETE FROM profiles WHERE key=?').run(`member:${newName}`);
+      db.prepare('UPDATE profiles SET key=? WHERE key=?').run(`member:${newName}`, `member:${oldName}`);
+    }
+    broadcast('roles', allRoles());
+    broadcast('agents', agentsList());
+    systemPost('general', newName, `✏️ ${oldName} 改名為 @${newName}`);
+    return { name: newName };
+  },
+  'POST /api/agents/project': async (req) => {
+    const b = await readBody(req);
+    const name = normName(b.name);
+    if (!getAgent(name)) throw httpError(404, `找不到成員 ${name}`);
+    const project = b.project ? normName(b.project) : matchProject(b.cwds);
+    if (!project || !getProject(project)) throw httpError(404, b.project ? `找不到專案 ${b.project}` : '這個資料夾不屬於任何專案');
+    db.prepare('UPDATE agents SET project=? WHERE name=?').run(project, name);
+    broadcast('agents', agentsList());
+    return projectInfo(project);
+  },
+  // --- profiles ---
+  'GET /api/profiles': (req, q) => {
+    const a = getAgent(normName(q.get('name')));
+    if (!a) throw httpError(404, '找不到成員');
+    const get = (key) => db.prepare('SELECT label, avatar IS NOT NULL AS has_avatar, updated_at FROM profiles WHERE key=?').get(key) || null;
+    return { name: a.name, base: a.base, kind: a.kind, member: get(`member:${a.name}`), type: a.kind === 'human' ? null : get(`type:${a.base}`) };
+  },
+  // body: { scope: 'member'|'type', name, label?, avatar?: dataURL | null (null = remove) }
+  'POST /api/profiles': async (req) => {
+    const b = await readBody(req);
+    const a = getAgent(normName(b.name));
+    if (!a) throw httpError(404, '找不到成員');
+    const key = b.scope === 'type' && a.kind !== 'human' ? `type:${a.base}` : `member:${a.name}`;
+    db.prepare('INSERT OR IGNORE INTO profiles (key, updated_at) VALUES (?,?)').run(key, now());
+    if (b.label !== undefined) db.prepare('UPDATE profiles SET label=? WHERE key=?').run(String(b.label || '').trim().slice(0, 40) || null, key);
+    if (b.avatar === null) db.prepare('UPDATE profiles SET avatar=NULL, avatar_type=NULL WHERE key=?').run(key);
+    else if (b.avatar !== undefined) { const { type, buf } = parseDataUrl(b.avatar); db.prepare('UPDATE profiles SET avatar=?, avatar_type=? WHERE key=?').run(buf, type, key); }
+    db.prepare('UPDATE profiles SET updated_at=? WHERE key=?').run(now(), key);
+    db.prepare('DELETE FROM profiles WHERE key=? AND label IS NULL AND avatar IS NULL').run(key);
+    broadcast('agents', agentsList());
+    return { ok: true, key };
+  },
+  // --- roles ---
+  'GET /api/roles': () => allRoles(),
+  'POST /api/roles': async (req) => {
+    const b = await readBody(req);
+    const name = normName(b.name);
+    if (!name || BROADCAST.has(name)) throw httpError(400, '身分組名稱無效');
+    const members = [...new Set((b.members || []).map((m) => String(m).trim().toLowerCase()).filter(Boolean))];
+    const oldName = b.old_name ? normName(b.old_name) : null;
+    if (oldName && oldName !== name) {
+      db.prepare('UPDATE roles SET name=? WHERE name=?').run(name, oldName);
+      for (const c of channelsList()) if (c.roles.includes(oldName)) db.prepare('UPDATE channels SET roles=? WHERE name=?').run(JSON.stringify(c.roles.map((r) => (r === oldName ? name : r))), c.name);
+      for (const p of projectsList()) if (p.roles.includes(oldName)) db.prepare('UPDATE projects SET roles=? WHERE name=?').run(JSON.stringify(p.roles.map((r) => (r === oldName ? name : r))), p.name);
+    }
+    db.prepare('INSERT INTO roles (name, color, members, created_at) VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET color=excluded.color, members=excluded.members')
+      .run(name, b.color || '#5865f2', JSON.stringify(members), now());
+    broadcast('roles', allRoles()); broadcast('channels', channelsList()); broadcast('agents', agentsList());
+    return allRoles().find((r) => r.name === name);
+  },
+  'POST /api/roles/delete': async (req) => {
+    const name = normName((await readBody(req)).name);
+    db.prepare('DELETE FROM roles WHERE name=?').run(name);
+    for (const c of channelsList()) if (c.roles.includes(name)) db.prepare('UPDATE channels SET roles=? WHERE name=?').run(JSON.stringify(c.roles.filter((r) => r !== name)), c.name);
+    for (const p of projectsList()) if (p.roles.includes(name)) db.prepare('UPDATE projects SET roles=? WHERE name=?').run(JSON.stringify(p.roles.filter((r) => r !== name)), p.name);
+    broadcast('roles', allRoles()); broadcast('channels', channelsList()); broadcast('agents', agentsList()); broadcast('projects', projectsList());
+    return { ok: true };
+  },
+  // --- projects & handoff notes ---
+  'GET /api/projects': () => projectsList(),
+  'GET /api/projects/info': (req, q) => {
+    const name = q.get('name') ? normName(q.get('name')) : matchProject((q.get('cwd') || '').split('|'));
+    const info = name && projectInfo(name);
+    if (!info) throw httpError(404, '找不到專案');
+    return info;
+  },
+  'POST /api/projects': async (req) => {
+    const b = await readBody(req);
+    const name = normName(b.name);
+    if (!name) throw httpError(400, '專案代號必填（英數字，會當成頻道名稱）');
+    const folders = (Array.isArray(b.folders) ? b.folders : String(b.folders || '').split(/\r?\n/)).map((f) => String(f).trim()).filter(Boolean);
+    const existed = getProject(name);
+    // roles omitted (e.g. an older client) keeps what the project had
+    const roles = b.roles !== undefined ? [...new Set((Array.isArray(b.roles) ? b.roles : []).map(normName).filter(Boolean))] : (existed?.roles || []);
+    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, updated_at=excluded.updated_at`)
+      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), now(), now());
+    ensureChannel(name, normName(b.author) || 'system', name);
+    db.prepare('UPDATE channels SET project=? WHERE name=?').run(name, name);
+    if (!existed) {
+      if (b.title) db.prepare('UPDATE channels SET topic=? WHERE name=? AND topic=\'\'').run(`${b.title}・主要工作頻道`, name);
+      const rep = ensureChannel(reportName(name), normName(b.author) || 'system', name);
+      db.prepare('UPDATE channels SET project=?, topic=? WHERE name=?').run(name, '階段完成時在這裡報告成果，方便交接', rep);
+    }
+    // The project's two built-in channels always follow the project's roles.
+    if (!existed || b.roles !== undefined) {
+      for (const ch of [name, reportChannelOf(name)].filter(Boolean)) db.prepare('UPDATE channels SET roles=? WHERE name=?').run(JSON.stringify(roles), ch);
+    }
+    broadcast('projects', projectsList()); broadcast('channels', channelsList());
+    systemPost(name, normName(b.author) || 'system', existed ? `⚙️ 專案設定已更新` : `📁 專案 **${b.title || name}** 建立了${folders.length ? `\n資料夾：${folders.join('、')}` : ''}\n階段完成時到 #${reportName(name)} 報告成果。`);
+    return getProject(name);
+  },
+  'POST /api/projects/delete': async (req) => {
+    const name = normName((await readBody(req)).name);
+    db.prepare('DELETE FROM projects WHERE name=?').run(name);
+    for (const { name: ch } of db.prepare('SELECT name FROM channels WHERE project=?').all(name)) {
+      if (PROTECTED_CHANNELS.has(ch)) db.prepare('UPDATE channels SET project=NULL WHERE name=?').run(ch); else deleteChannel(ch);
+    }
+    db.prepare('DELETE FROM notes WHERE project=?').run(name);
+    db.prepare('DELETE FROM tasks WHERE project=?').run(name);
+    db.prepare('UPDATE agents SET project=NULL WHERE project=?').run(name);
+    broadcast('projects', projectsList()); broadcast('channels', channelsList());
+    return { ok: true };
+  },
+  'GET /api/notes': (req, q) => {
+    const project = normName(q.get('project'));
+    return db.prepare('SELECT * FROM notes WHERE project=? ORDER BY id DESC LIMIT ?').all(project, Math.min(Number(q.get('limit') || 5), 50));
+  },
+  'POST /api/notes': async (req) => {
+    const b = await readBody(req);
+    const project = normName(b.project);
+    if (!getProject(project)) throw httpError(404, `找不到專案 ${b.project}`);
+    if (!String(b.content || '').trim()) throw httpError(400, '筆記內容不能是空的');
+    const author = normName(b.author) || 'human';
+    const r = db.prepare('INSERT INTO notes (project, author, content, created_at) VALUES (?,?,?,?)').run(project, author, String(b.content), now());
+    const note = db.prepare('SELECT * FROM notes WHERE id=?').get(Number(r.lastInsertRowid));
+    broadcast('note', note);
+    const first = String(b.content).split('\n')[0].slice(0, 80);
+    systemPost(reportChannelOf(project) || project, author, `📝 留下交接筆記 #${note.id}：${first}${String(b.content).length > first.length ? '…' : ''}`);
+    return note;
+  },
+  // Editing and deleting handoff notes is for humans only (like deleting messages).
+  'POST /api/notes/update': async (req) => {
+    const b = await readBody(req);
+    if (getAgent(normName(b.by))?.kind !== 'human') throw httpError(403, '只有人類成員可以編輯交接筆記');
+    const note = db.prepare('SELECT * FROM notes WHERE id=?').get(Number(b.id));
+    if (!note) throw httpError(404, `找不到交接筆記 #${b.id}`);
+    if (!String(b.content || '').trim()) throw httpError(400, '筆記內容不能是空的');
+    db.prepare('UPDATE notes SET content=?, edited_at=? WHERE id=?').run(String(b.content), now(), note.id);
+    broadcast('notes_changed', { project: note.project });
+    return db.prepare('SELECT * FROM notes WHERE id=?').get(note.id);
+  },
+  'POST /api/notes/delete': async (req) => {
+    const b = await readBody(req);
+    if (getAgent(normName(b.by))?.kind !== 'human') throw httpError(403, '只有人類成員可以刪除交接筆記');
+    const note = db.prepare('SELECT * FROM notes WHERE id=?').get(Number(b.id));
+    if (!note) throw httpError(404, `找不到交接筆記 #${b.id}`);
+    db.prepare('DELETE FROM notes WHERE id=?').run(note.id);
+    broadcast('notes_changed', { project: note.project });
+    return { ok: true };
+  },
+  // --- tasks ---
+  'GET /api/tasks': (req, q) => {
+    const where = []; const args = [];
+    if (q.get('status')) { where.push('status=?'); args.push(q.get('status')); }
+    if (q.get('assignee')) { where.push('assignee=?'); args.push(normName(q.get('assignee'))); }
+    if (q.get('project')) { where.push('project=?'); args.push(normName(q.get('project'))); }
+    if (q.get('open') === '1') where.push("status != 'done'");
+    return db.prepare(`SELECT * FROM tasks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`).all(...args);
+  },
+  'POST /api/tasks': async (req) => {
+    const b = await readBody(req);
+    if (!b.title) throw httpError(400, 'title required');
+    const by = normName(b.created_by) || 'human';
+    const project = b.project && getProject(normName(b.project)) ? normName(b.project) : null;
+    const ch = ensureChannel(b.channel || project || 'tasks', by);
+    const assignee = b.assignee ? normName(String(b.assignee).replace(/^@/, '')) : null;
+    const r = db.prepare('INSERT INTO tasks (title, description, channel, assignee, status, created_by, created_at, updated_at, project) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(String(b.title), String(b.description || ''), ch, assignee, 'open', by, now(), now(), project);
+    const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(Number(r.lastInsertRowid));
+    broadcast('task', task);
+    systemPost(ch, by, `📋 新任務 #${task.id}：**${task.title}**${assignee ? `，指派給 @${assignee}` : ''}${task.description ? `\n${task.description}` : ''}`);
+    return task;
+  },
+  'POST /api/tasks/update': async (req) => {
+    const b = await readBody(req);
+    const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(Number(b.id));
+    if (!task) throw httpError(404, 'task not found');
+    const by = normName(b.by) || 'human';
+    const status = b.status ?? task.status;
+    if (!TASK_STATUS.includes(status)) throw httpError(400, `status must be one of ${TASK_STATUS.join(', ')}`);
+    const assignee = b.assignee !== undefined ? (b.assignee ? normName(String(b.assignee).replace(/^@/, '')) : null) : task.assignee;
+    db.prepare('UPDATE tasks SET status=?, assignee=?, updated_at=? WHERE id=?').run(status, assignee, now(), task.id);
+    const updated = db.prepare('SELECT * FROM tasks WHERE id=?').get(task.id);
+    const changes = [];
+    if (status !== task.status) changes.push(`狀態 ${task.status} → **${status}**`);
+    if (assignee !== task.assignee) changes.push(`負責人 → ${assignee ? '@' + assignee : '（無）'}`);
+    const notify = task.created_by && task.created_by !== by ? ` @${task.created_by}` : '';
+    broadcast('task', updated);
+    systemPost(task.channel || 'tasks', by, `🔄 任務 #${task.id}「${task.title}」${changes.join('，') || '有更新'}${b.note ? `\n> ${b.note}` : ''}${notify}`);
+    return updated;
+  },
+  // --- settings ---
+  // --- dispatcher (派工員) ---
+  'GET /api/dispatch': () => dispatcher.config(),
+  'POST /api/dispatch': async (req) => { const r = dispatcher.setConfig(await readBody(req)); broadcast('dispatch', r); return r; },
+  'POST /api/dispatch/worker': async (req) => { const r = dispatcher.saveWorker(await readBody(req)); broadcast('dispatch', r); return r; },
+  'POST /api/dispatch/worker/delete': async (req) => { const r = dispatcher.removeWorker(normName((await readBody(req)).name)); broadcast('dispatch', r); return r; },
+  'GET /api/dispatch/memory': () => dispatcher.memory(),
+  'POST /api/dispatch/memory/clear': async (req) => {
+    const b = await readBody(req);
+    const r = dispatcher.clearMemory(normName(b.name), normName(b.channel), !!b.handoff);
+    if (r.cleared) systemPost(normName(b.channel), 'system', `🧹 已清除 ${normName(b.name)} 在這個頻道的記憶${r.noProject ? '（這個頻道不屬於專案，沒辦法寫交接筆記，所以直接清除）' : ''}，下次會從頭開始。`);
+    return r;
+  },
+  'POST /api/dispatch/cancel': async (req) => { const b = await readBody(req); return { cancelled: dispatcher.cancelContinue(normName(b.name), normName(b.channel)) }; },
+  'POST /api/dispatch/stop': async (req) => ({ stopped: dispatcher.stop(normName((await readBody(req)).name)) }),
+  // --- schedules (lib/scheduler.js) ---
+  'GET /api/schedules': () => scheduler.list(),
+  'POST /api/schedules': async (req) => { const b = await readBody(req); return scheduler.save(b, b.by); },
+  'POST /api/schedules/delete': async (req) => scheduler.remove((await readBody(req)).id),
+  'POST /api/schedules/run': async (req) => scheduler.run((await readBody(req)).id),
+  'GET /api/base-layout': () => getBaseLayout() || {},
+  'POST /api/base-layout': async (req) => {
+    const layout = cleanBaseLayout(await readBody(req));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('base_layout', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(layout));
+    broadcast('base_layout', layout);
+    return layout;
+  },
+  'GET /api/settings': () => getSettings(),
+  'POST /api/settings': async (req) => {
+    const b = await readBody(req);
+    for (const [k, v] of Object.entries(b)) if (['allow_rename'].includes(k)) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
+    broadcast('settings', getSettings());
+    return getSettings();
+  },
+};
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.md': 'text/plain; charset=utf-8' };
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  try {
+    if (url.pathname === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(`event: agents\ndata: ${JSON.stringify(agentsList())}\n\n`);
+      clients.add(res);
+      req.on('close', () => clients.delete(res));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/avatar') {
+      const p = db.prepare('SELECT avatar, avatar_type FROM profiles WHERE key=?').get(url.searchParams.get('key') || '');
+      if (!p?.avatar) return send(res, 404, { error: 'no avatar' });
+      res.writeHead(200, { 'Content-Type': p.avatar_type, 'Cache-Control': 'public, max-age=31536000, immutable' }); // URL carries a version
+      return res.end(Buffer.from(p.avatar));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/image') {
+      const img = db.prepare('SELECT type, data FROM images WHERE id=?').get(Number(url.searchParams.get('id')));
+      if (!img) return send(res, 404, { error: 'no image' });
+      res.writeHead(200, { 'Content-Type': img.type, 'Cache-Control': 'public, max-age=31536000, immutable' });
+      return res.end(Buffer.from(img.data));
+    }
+    const handler = routes[`${req.method} ${url.pathname}`];
+    if (handler) return send(res, 200, await handler(req, url.searchParams));
+    if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
+      const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      const file = path.join(ROOT, 'public', path.normalize(rel));
+      if (!file.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(file)) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+      return fs.createReadStream(file).pipe(res);
+    }
+    send(res, 404, { error: 'not found' });
+  } catch (e) {
+    if (!res.headersSent) send(res, e.status || 500, { error: e.message });
+    if (!e.status) console.error(e);
+  }
+});
+server.requestTimeout = 0; // long-poll requests may stay open up to 10 minutes
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') { // another agent already started the hub — that's fine
+    console.log(`Port ${PORT} already in use; assuming Agent Hub is already running.`);
+    process.exit(0);
+  }
+  throw e;
+});
+dispatcher = createDispatcher({
+  db, ROOT, DATA_DIR, HUB_URL: `http://${HOST}:${PORT}`,
+  getAgent, getChannel, canView, rolesOf, projectInfo, postMessage, systemPost, broadcast, agentsList, headId, normName,
+  roleNames: () => allRoles().map((r) => r.name),
+});
+scheduler = createScheduler({ db, getChannel, postMessage, systemPost, broadcast, normName, SCHEDULE_CHANNEL });
+server.listen(PORT, HOST, () => console.log(`Agent Hub running at http://${HOST}:${PORT}`));

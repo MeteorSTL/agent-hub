@@ -1,0 +1,18 @@
+{
+  "name": "agent-hub-desktop",
+  "productName": "Agent Hub",
+  "version": "0.1.0",
+  "description": "Agent Hub desktop app: opens the hub in its own window, keeps it in the tray, notifies you when you are @-mentioned",
+  "main": "main.js",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "icon": "node make-icon.js",
+    "pack": "node pack.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "electron": "45.3.4"
+  }
+}

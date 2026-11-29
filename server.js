@@ -241,6 +241,7 @@ function deleteChannel(name) {
   }
   db.prepare('DELETE FROM messages WHERE channel=?').run(name);
   db.prepare('DELETE FROM channels WHERE name=?').run(name);
+  dispatcher?.forgetChannel(name); // workers' memory of it, queued jobs, pending auto-continues
   for (const w of [...waiters]) if (w.channel === name) w.resolve();
 }
 const PROTECTED_CHANNELS = new Set(['general', SCHEDULE_CHANNEL]);

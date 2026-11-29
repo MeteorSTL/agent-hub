@@ -12,6 +12,7 @@ process.stdin.on('end', async () => {
   const resumed = codex ? args[1] === 'resume' : args.includes('--resume') || args.includes('--conversation');
   const ch = /頻道：#(\S+)/.exec(input)?.[1] || 'x'; // one fake session per worker + channel, like the real CLIs
   const session = agy ? (after('--conversation') || `fake-${who}-${ch}`) : codex ? (resumed ? args[2] : `fake-${who}-${ch}`) : (after('--resume') || after('--session-id') || `fake-${who}-${ch}`);
+  if (input.includes('SIMULATE_SLOW')) await new Promise((r) => setTimeout(r, 4000)); // a job that takes a while
   const limit = input.includes('SIMULATE_LIMIT');
   if (input.includes('SIMULATE_BAD_MODEL')) { console.log(JSON.stringify({ type: 'result', is_error: true, result: "There's an issue with the selected model (opus-5.5). It may not exist or you may not have access to it.", session_id: after('--session-id') })); return; }
   const soon = input.includes('SIMULATE_LIMIT_SOON'); // limit that resets right away

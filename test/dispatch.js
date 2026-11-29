@@ -402,6 +402,28 @@ dc = await rest('POST', '/api/dispatch', { compact_pct: 5, clear_after: 99 });
 assert.deepEqual([dc.compact_pct, dc.clear_after], [10, 20], 'clamped');
 await rest('POST', '/api/dispatch', { compact_pct: 0, clear_after: 0 });
 
+step('刪除頻道或專案：派工員的記憶一起清除，同名的新頻道從頭開始；正在做的工作停掉、不會把頻道建回來');
+const hasMem = async (ch) => (await rest('GET', '/api/dispatch/memory')).some((m) => m.channel === ch);
+await rest('POST', '/api/projects', { name: 'gonep', author: 'boss' });
+await replyIn('gonep', '@codex 做點事');
+await replyIn('gonep-成果', '@claude 報告');
+assert.ok((await hasMem('gonep')) && (await hasMem('gonep-成果')), 'memory in both project channels');
+await rest('POST', '/api/projects/delete', { name: 'gonep' });
+assert.ok(!(await hasMem('gonep')) && !(await hasMem('gonep-成果')), 'deleting the project clears both');
+await rest('POST', '/api/projects', { name: 'gonep', author: 'boss' });
+assert.doesNotMatch(await replyIn('gonep', '@codex 你好'), /resumed/, 'a new project with the same name starts fresh');
+await rest('POST', '/api/projects/delete', { name: 'gonep' });
+await rest('POST', '/api/channels', { name: 'gonech', author: 'boss' });
+await replyIn('gonech', '@claude 你好');
+await rest('POST', '/api/messages', { channel: 'gonech', author: 'boss', content: '@claude 慢慢做 SIMULATE_SLOW' });
+await sleep(1500);
+assert.ok((await rest('GET', '/api/agents')).find((a) => a.name === 'claude').working, 'claude is working in #gonech');
+await rest('POST', '/api/channels/delete', { name: 'gonech' });
+await sleep(5000);
+assert.ok(!(await rest('GET', '/api/agents')).find((a) => a.name === 'claude').working, 'the job was stopped');
+assert.ok(!(await hasMem('gonech')), 'deleting a channel clears its memory');
+assert.ok(!(await rest('GET', '/api/channels')).some((c) => c.name === 'gonech'), 'the stopped job did not recreate the channel');
+
 step('@all 不會叫醒派工員');
 assert.deepEqual(await say('@all 大家好', 2500), []);
 

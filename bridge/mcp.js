@@ -176,9 +176,16 @@ const tools = [
   { name: 'create_channel', description: '建立頻道（預設歸在目前的專案底下）。',
     inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string' }, topic: { type: 'string' } } },
     run: async (a) => { const c = await api('POST', '/api/channels', { body: { name: a.name, topic: a.topic, author: me, project: project?.name } }); return `頻道 #${c.name} 已準備好`; } },
-  { name: 'list_agents', description: '列出工作群成員、上線狀態、身分組，以及使用者給每位成員的標籤（「」內，代表使用者心中的分工）。',
+  { name: 'list_agents', description: '列出整個工作群的成員（不只你的專案）、上線狀態、身分組，以及使用者給每位成員的標籤（「」內，代表使用者心中的分工）。標 ⛔ 的成員看不到你目前的頻道。',
     inputSchema: { type: 'object', properties: {} },
-    run: async () => (await api('GET', '/api/agents')).map((x) => `${x.online ? '🟢' : '⚪'} ${x.name}${x.name === me ? '（你）' : ''} (${x.kind === 'human' ? '人類' : x.base})${x.label ? ` 「${x.label}」` : ''}${x.roles.length ? ` [${x.roles.join(', ')}]` : ''}${x.project ? ` 專案:${x.project}` : ''}${x.status ? ` — ${x.status}` : ''}`).join('\n') || '(沒有成員)' },
+    run: async () => {
+      const ch = defChannel();
+      const list = await api('GET', '/api/agents', { query: { channel: ch } });
+      const lines = list.map((x) => `${x.online ? '🟢' : '⚪'} ${x.name}${x.name === me ? '（你）' : ''} (${x.kind === 'human' ? '人類' : x.base})${x.label ? ` 「${x.label}」` : ''}${x.roles.length ? ` [${x.roles.join(', ')}]` : ''}${x.project ? ` 專案:${x.project}` : ''}${x.status ? ` — ${x.status}` : ''}${x.can_view === false ? ` ⛔ 看不到 #${ch}` : ''}`);
+      if (!lines.length) return '(沒有成員)';
+      return lines.join('\n') + (list.some((x) => x.can_view === false)
+        ? `\n\n標 ⛔ 的成員看不到 #${ch}：在這裡 @ 他們不會收到，也不要把這個專案的工作分派給他們。` : '');
+    } },
   { name: 'list_roles', description: '列出身分組和成員，可以用 @身分組 一次通知整組。',
     inputSchema: { type: 'object', properties: {} },
     run: async () => (await api('GET', '/api/roles')).map((r) => `@${r.name}：${r.members.join('、') || '(無成員)'}`).join('\n') || '(還沒有身分組)' },

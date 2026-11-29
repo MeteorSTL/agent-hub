@@ -333,7 +333,18 @@ function postMessage({ channel, author, content, reply_to, kind, images, depth }
   wakeWaiters(msg);
   setImmediate(() => { try { dispatcher?.onMessage(msg); } catch (e) { console.error('dispatch', e); } });
   if (reply_to && kind !== 'system') logScheduleResult(msg);
+  if (kind !== 'system') noteUnreachable(msg);
   return msg;
+}
+// An @name whose member can't see the channel (it is limited to roles that member doesn't have) reaches nobody:
+// no inbox, no worker run. Say so right under the message, so nobody waits for an answer that can't come.
+function noteUnreachable(msg) {
+  const ch = getChannel(msg.channel);
+  if (!ch?.roles.length) return;
+  const out = msg.mentions.filter((t) => t !== msg.author && !BROADCAST.has(t)).map(getAgent).filter((a) => a && !canView(a, ch));
+  if (!out.length) return;
+  const who = out.map((a) => a.name).join('、');
+  systemPost(msg.channel, 'system', `🚫 ${who} 看不到 #${msg.channel}（只開放給身分組：${ch.roles.join('、')}），所以不會收到 #${msg.id}。需要${out.length > 1 ? '他們' : '對方'}的話，請使用者把${out.length > 1 ? '他們' : '對方'}加進其中一個身分組。`);
 }
 // A reply to a schedule's job in some other channel is copied (shortened) into #排程, so that channel shows every result.
 function logScheduleResult(msg) {
@@ -484,7 +495,10 @@ const routes = {
     return { timed_out: items.length === 0, messages: items };
   },
   // --- agents & sessions ---
-  'GET /api/agents': () => agentsList(),
+  'GET /api/agents': (req, q) => { // ?channel= adds can_view: whether each member can see that channel
+    const ch = q.get('channel') ? getChannel(normName(q.get('channel'))) : null;
+    return ch ? agentsList().map((a) => ({ ...a, can_view: canView(a, ch, a.roles) })) : agentsList();
+  },
   'POST /api/sessions/join': async (req) => {
     const b = await readBody(req);
     const name = joinSession(b);

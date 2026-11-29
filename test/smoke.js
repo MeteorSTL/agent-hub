@@ -83,6 +83,16 @@ await assert.rejects(c1.call('send_message', { channel: 'secret', content: 'hi' 
 assert.doesNotMatch(await c1.call('list_channels'), /secret/);
 assert.match(await cx.call('list_channels'), /secret 🔒backend/);
 console.log(await cx.call('read_messages', { channel: 'secret' }));
+const unseen = await rest('POST', '/api/messages', { channel: 'secret', author: 'tata', content: '@claude-review 幫忙看一下' });
+const unseenNote = (await rest('GET', `/api/messages?channel=secret&after=${unseen.id}`)).find((m) => m.kind === 'system');
+assert.match(unseenNote?.content || '', /claude-review 看不到 #secret（只開放給身分組：backend）/, '@ someone who cannot see the channel: a note says so');
+const seen = await rest('POST', '/api/messages', { channel: 'secret', author: 'tata', content: '@codex 幫忙看一下' });
+assert.ok(!(await rest('GET', `/api/messages?channel=secret&after=${seen.id}`)).some((m) => m.kind === 'system'), 'no note when they can see it');
+const seeing = await rest('GET', '/api/agents?channel=secret');
+assert.deepEqual([seeing.find((a) => a.name === 'claude-review').can_view, seeing.find((a) => a.name === 'codex').can_view], [false, true], 'who can see a channel');
+await rest('POST', '/api/channels', { name: 'demo', roles: ['backend'], author: 'tata' }); // demo's work channel, for a moment
+assert.match(await c1.call('list_agents'), /claude（你）[^\n]*⛔ 看不到 #demo[\s\S]*標 ⛔ 的成員看不到 #demo/, 'list_agents marks who cannot see the current channel');
+await rest('POST', '/api/channels', { name: 'demo', roles: [], author: 'tata' });
 
 step('@身分組');
 await cx.call('send_message', { channel: 'general', content: '@reviewer 請幫忙看 PR' });

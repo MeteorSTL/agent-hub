@@ -72,6 +72,8 @@ process.stdin.on('end', async () => {
     else { console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })); console.log(JSON.stringify({ type: 'turn.completed', usage: {} })); }
     process.exitCode = limit ? 1 : 0;
   } else {
+    // on --resume, a notification left from the last run (a background command) comes out first as an empty result
+    if (input.includes('SIMULATE_LINGER')) console.log(JSON.stringify({ type: 'result', is_error: false, result: '', num_turns: 0, session_id: session }));
     console.log(JSON.stringify(limit
       ? { type: 'result', is_error: true, result: soon ? 'Claude AI usage limit reached · try again in 0 minutes' : 'Claude AI usage limit reached · resets 3am', session_id: session }
       : { type: 'result', is_error: false, result: text, session_id: session, modelUsage: { fake: { contextWindow: 1000 } } }));

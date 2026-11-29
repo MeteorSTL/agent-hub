@@ -424,6 +424,17 @@ assert.ok(!(await rest('GET', '/api/agents')).find((a) => a.name === 'claude').w
 assert.ok(!(await hasMem('gonech')), 'deleting a channel clears its memory');
 assert.ok(!(await rest('GET', '/api/channels')).some((c) => c.name === 'gonech'), 'the stopped job did not recreate the channel');
 
+step('回答完卻沒結束的指令列（背景還開著伺服器）：幾秒後停掉，回答照常貼出');
+for (const name of ['claude', 'codex', 'gem']) {
+  if (name === 'gem') await rest('POST', '/api/dispatch/worker', { name: 'gem', type: 'gemini', command: FAKE });
+  const m = await rest('POST', '/api/messages', { channel: 'lingerch', author: 'boss', content: `@${name} 開個伺服器 SIMULATE_LINGER` });
+  await sleep(7000);
+  const reply = (await rest('GET', `/api/messages?channel=lingerch&after=${m.id}`)).find((x) => x.author === name);
+  assert.match(reply?.content || '', new RegExp(`fake reply from ${name}`), `${name}: answer posted`);
+  assert.ok(!(await rest('GET', '/api/agents')).find((a) => a.name === name).working, `${name}: no longer working`);
+  if (name === 'gem') await rest('POST', '/api/dispatch/worker/delete', { name: 'gem' });
+}
+
 step('@all 不會叫醒派工員');
 assert.deepEqual(await say('@all 大家好', 2500), []);
 

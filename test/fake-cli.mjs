@@ -75,5 +75,7 @@ process.stdin.on('end', async () => {
     console.log(JSON.stringify(limit
       ? { type: 'result', is_error: true, result: soon ? 'Claude AI usage limit reached · try again in 0 minutes' : 'Claude AI usage limit reached · resets 3am', session_id: session }
       : { type: 'result', is_error: false, result: text, session_id: session, modelUsage: { fake: { contextWindow: 1000 } } }));
+    // Claude Code runs another turn by itself when a background command ends; that turn's result is not the answer
+    if (input.includes('SIMULATE_LINGER')) console.log(JSON.stringify({ type: 'result', is_error: false, result: '[不回覆]', session_id: session }));
   }
 });

@@ -366,7 +366,8 @@ window.office = (() => {
     return {};
   }
 
-  // ---------- rooms come from the hub: fixed facilities + one work room per project ----------
+  // ---------- rooms come from the hub: fixed facilities + a work room for each project that asked for one ----------
+  const hasRoom = (p) => !!p && !!p.office && !p.archived;
   function rooms() {
     const list = [
       { id: 'lobby', type: 'lobby', name: '大廳', ch: 'general' },
@@ -375,7 +376,7 @@ window.office = (() => {
       { id: 'dorm', type: 'dorm', name: '宿舍' },
       { id: 'sched', type: 'sched', name: '排程室', ch: SCHED_CH },
     ];
-    for (const p of state.projects) list.push({ id: 'p:' + p.name, type: 'work', name: p.title || p.name, ch: p.name, project: p.name });
+    for (const p of state.projects.filter(hasRoom)) list.push({ id: 'p:' + p.name, type: 'work', name: p.title || p.name, ch: p.name, project: p.name });
     return list;
   }
   const elevators = () => (L?.elevators || []);
@@ -392,15 +393,17 @@ window.office = (() => {
     if (!L.npcs && !npcSeeded) { npcSeeded = true; L.npcs = NPC_DEFAULT(); save(); } // the two wanderers, once (rename them by clicking them)
     const list = rooms();
     let changed = false;
-    const placed = list.filter((r) => L.rooms[r.id]).map((r) => r.id);
+    // a room keeps its spot while it's still free (a project whose room was put away may find it taken when it comes back)
+    const placed = [];
+    for (const r of list) { const p = L.rooms[r.id]; if (p && fits(r.id, p.f, p.col, p.span, placed)) placed.push(r.id); }
     for (const r of list) {
-      if (L.rooms[r.id]) continue;
-      const span = SPAN[r.type];
+      if (placed.includes(r.id)) continue;
+      const span = L.rooms[r.id]?.span || SPAN[r.type];
       let spot = null;
       for (let f = L.floors - 1; f >= 0 && !spot; f--) for (let col = 0; col + span <= COLS && !spot; col++) if (fits(r.id, f, col, span, placed)) spot = { f, col, span };
       if (!spot) { L.floors++; for (let col = 0; col + span <= COLS && !spot; col++) if (fits(r.id, L.floors - 1, col, span, placed)) spot = { f: L.floors - 1, col, span }; }
       if (!spot) spot = { f: L.floors - 1, col: 0, span };
-      L.rooms[r.id] = spot; placed.push(r.id); changed = true;
+      L.rooms[r.id] = { ...L.rooms[r.id], ...spot }; placed.push(r.id); changed = true; // furniture you placed stays
     }
     if (changed) save();
     return list;
@@ -494,13 +497,13 @@ window.office = (() => {
     }
     if (changed) saveCalls();
   }
-  const roomOfChannel = (ch) => { if (ch === SCHED_CH) return 'sched'; const c = chan(ch); return c?.project && proj(c.project) ? 'p:' + c.project : 'lobby'; };
+  const roomOfChannel = (ch) => { if (ch === SCHED_CH) return 'sched'; const c = chan(ch); return c?.project && hasRoom(proj(c.project)) ? 'p:' + c.project : 'lobby'; };
   function whereIs(a) {
     const k = kindOf(a);
     return k === 'work' ? (a.npc ? a.sim.room : roomOfChannel(a.working.channel)) : k === 'wait' ? 'hr' : k === 'sleep' ? 'dorm' : k === 'idle' ? 'lobby' : null;
   }
-  const channelsOf = (r) => (r.type === 'work' ? state.channels.filter((c) => c.project === r.project)
-    : r.type === 'lobby' ? state.channels.filter((c) => (!c.project || !proj(c.project)) && c.name !== SCHED_CH)
+  const channelsOf = (r) => (r.type === 'work' ? state.channels.filter((c) => c.project === r.project && !c.archived)
+    : r.type === 'lobby' ? state.channels.filter((c) => !c.archived && !(c.project && hasRoom(proj(c.project))) && c.name !== SCHED_CH)
     : r.type === 'sched' ? state.channels.filter((c) => c.name === SCHED_CH) : []).map((c) => c.name);
 
   // ---------- drawing ----------

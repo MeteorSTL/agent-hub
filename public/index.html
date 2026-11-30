@@ -31,6 +31,12 @@
   .sect { display: flex; align-items: center; gap: 4px; padding: 16px 8px 4px 4px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
   .sect .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sect .iconbtn { font-size: 14px; opacity: .8; }
+  .sect .fold { cursor: pointer; }
+  .sect .fold:hover { color: var(--text); }
+  .sect .chev { display: inline-block; margin-left: 4px; font-size: 11px; transition: transform .15s; }
+  .sect.folded .chev { transform: rotate(-90deg); }
+  .sub { padding: 8px 8px 2px 12px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: context-menu; }
+  .ch.arch { opacity: .65; }
   .ch { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 4px; color: var(--muted); cursor: pointer; }
   .ch:hover { background: var(--bg3); color: var(--text); }
   .ch.active { background: var(--bg4); color: #fff; }
@@ -463,28 +469,56 @@ function openForm({ title, fields, okText = '儲存', deletable = false, deleteT
 }
 
 // ---------- render ----------
+// Sections fold like Discord categories (remembered in this window). A folded section still shows the open channel
+// and channels with unread messages. The 📦 封存 section starts folded.
+const FIXED_CH = new Set(['general', '排程']); // can't be deleted or archived
+const fold = (() => { try { return JSON.parse(store.get('hub.fold', '{}')) || {}; } catch { return {}; } })();
+const isFolded = (key) => fold[key] ?? key === 'archive';
+function toggleFold(key) { fold[key] = !isFolded(key); store.set('hub.fold', JSON.stringify(fold)); renderChannels(); }
+function sectHtml(key, label, title, buttons, chs) {
+  const folded = isFolded(key);
+  const shown = folded ? chs.filter((c) => c.name === state.channel || state.unread[c.name]) : chs;
+  return `<div class="sect${folded ? ' folded' : ''}"><span class="label fold" data-fold="${esc(key)}" title="${esc(title)}">${label}<span class="chev">⌄</span></span>${buttons}</div>${shown.map(chItem).join('')}`;
+}
 function chItem(c) {
   const n = state.unread[c.name] || 0;
   const icon = c.roles.length ? '🔒' : '#';
-  return `<div class="ch ${c.name === state.channel ? 'active' : ''} ${n ? 'unread' : ''}" data-ch="${esc(c.name)}" title="${c.roles.length ? '限身分組：' + esc(c.roles.join('、')) : ''}"><span class="hash">${icon}</span>${esc(c.name)}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
+  return `<div class="ch ${c.name === state.channel ? 'active' : ''} ${n ? 'unread' : ''}${c.archived ? ' arch' : ''}" data-ch="${esc(c.name)}" title="${c.roles.length ? '限身分組：' + esc(c.roles.join('、')) : ''}"><span class="hash">${icon}</span>${esc(c.name)}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
 }
 function renderChannels() {
   let html = '';
-  for (const p of state.projects) {
-    const chs = state.channels.filter((c) => c.project === p.name);
-    html += `<div class="sect"><span class="label" title="${esc(p.folders.join('\n'))}">📁 ${esc(p.title || p.name)}</span><button class="iconbtn" data-editproj="${esc(p.name)}" title="專案設定">⚙</button><button class="iconbtn" data-addch="${esc(p.name)}" title="新增頻道">＋</button></div>${chs.map(chItem).join('')}`;
+  for (const p of state.projects.filter((x) => !x.archived)) {
+    const chs = state.channels.filter((c) => c.project === p.name && !c.archived);
+    html += sectHtml('p:' + p.name, `📁 ${esc(p.title || p.name)}`, p.folders.join('\n'),
+      `<button class="iconbtn" data-editproj="${esc(p.name)}" title="專案設定">⚙</button><button class="iconbtn" data-addch="${esc(p.name)}" title="新增頻道">＋</button>`, chs);
   }
-  const loose = state.channels.filter((c) => !c.project || !proj(c.project));
-  html += `<div class="sect"><span class="label">頻道</span><button class="iconbtn" data-addch="" title="新增頻道">＋</button></div>${loose.map(chItem).join('')}`;
+  const loose = state.channels.filter((c) => (!c.project || !proj(c.project)) && !c.archived);
+  html += sectHtml('loose', '頻道', '', `<button class="iconbtn" data-addch="" title="新增頻道">＋</button>`, loose);
+  // 📦 封存: archived projects (each with its channels) and archived channels, read-only
+  const arch = state.channels.filter((c) => c.archived);
+  const archProjects = state.projects.filter((p) => p.archived || arch.some((c) => c.project === p.name));
+  if (arch.length || archProjects.length) {
+    const folded = isFolded('archive');
+    const n = archProjects.filter((p) => p.archived).length;
+    html += `<div class="sect${folded ? ' folded' : ''}"><span class="label fold" data-fold="archive" title="封存的專案和頻道：訊息和交接筆記都保留，唯讀">📦 封存（${n ? `${n} 個專案、` : ''}${arch.length} 個頻道）<span class="chev">⌄</span></span></div>`;
+    if (folded) html += arch.filter((c) => c.name === state.channel).map(chItem).join('');
+    else {
+      for (const p of archProjects) html += `<div class="sub" data-arcproj="${esc(p.name)}" title="右鍵：取消封存">📁 ${esc(p.title || p.name)}${p.archived ? '' : '（專案還在使用）'}</div>${arch.filter((c) => c.project === p.name).map(chItem).join('')}`;
+      const rest = arch.filter((c) => !c.project || !proj(c.project));
+      if (rest.length) html += `${archProjects.length ? '<div class="sub">其他頻道</div>' : ''}${rest.map(chItem).join('')}`;
+    }
+  }
   html += `<button class="addproj" id="addproj">＋ 新增專案</button>`;
   $('#channels').innerHTML = html;
   const cur = chan(state.channel);
   const unread = Object.entries(state.unread).reduce((n, [c, k]) => n + (c === state.channel && document.body.classList.contains('chat-open') ? 0 : k || 0), 0);
   $('#hunread').hidden = !unread; $('#hunread').textContent = unread > 99 ? '99+' : unread;
-  $('#chtitle').textContent = (cur?.roles.length ? '🔒 ' : '# ') + state.channel;
+  $('#chtitle').textContent = (cur?.archived ? '📦 ' : cur?.roles.length ? '🔒 ' : '# ') + state.channel;
   $('#chtopic').textContent = cur?.topic ? '｜ ' + cur.topic : '';
   $('#lockinfo').innerHTML = cur?.roles.length ?'限：' + cur.roles.map((r) => `<span style="color:${roleColor(r) || 'inherit'}">@${esc(r)}</span>`).join(' ') : '';
-  $('#input').placeholder = `傳訊息到 #${state.channel}`;
+  const ro = !!cur?.archived; // archived: read-only
+  $('#input').disabled = ro; $('#attach').disabled = ro;
+  $('#input').placeholder = ro ? `#${state.channel} 已封存（唯讀）。右鍵點頻道可以取消封存` : `傳訊息到 #${state.channel}`;
 }
 function msgHtml(m, prev) {
   const first = !prev || prev.author !== m.author || m.created_at - prev.created_at > 5 * 60_000 || m.reply_to || m.kind === 'system' || prev.kind === 'system';
@@ -649,6 +683,7 @@ function editProject(name) {
       { key: 'folders', label: '允許修改的資料夾', hint: '一行一個；agent 會依工作資料夾自動加入專案', type: 'textarea', value: p?.folders.join('\n'), placeholder: 'D:\\Projects\\my-app' },
       { key: 'description', label: '說明', type: 'textarea', rows: 2, value: p?.description },
       { key: 'rules', label: '專案規則', hint: '會告訴每個加入的 agent', type: 'textarea', rows: 4, value: p?.rules, placeholder: '例如：只用 TypeScript；改動前先開任務；不要改 .env' },
+      { key: 'office', label: '🏢 在辦公室有自己的房間', type: 'checkbox', value: p ? !!p.office : false, hint: '不勾的話只有頻道，在這個專案工作的成員會出現在大廳。之後也可以在專案的右鍵選單切換' },
       { key: 'roles', label: '可以看到這個專案的身分組', hint: `會同步到 #${p?.name || '代號'} 和 #${p?.name || '代號'}-成果；之後在專案下新開的頻道也會預設套用。都不勾 = 所有人；人類永遠看得到`, type: 'checks', options: roleOptions(), value: p?.roles || [], empty: '還沒有身分組，先在右側建立' },
     ],
     onSubmit: async (v) => {
@@ -1091,6 +1126,7 @@ $('#channels').onclick = (e) => {
   const ep = e.target.closest('[data-editproj]'); if (ep) return editProject(ep.dataset.editproj);
   const ad = e.target.closest('[data-addch]'); if (ad) return editChannel(null, ad.dataset.addch);
   if (e.target.closest('#addproj')) return editProject(null);
+  const fd = e.target.closest('[data-fold]'); if (fd) return toggleFold(fd.dataset.fold);
   const ch = e.target.closest('[data-ch]'); if (ch) loadChannel(ch.dataset.ch);
 };
 $('#messages').onclick = (e) => {
@@ -1170,6 +1206,16 @@ function jumpTo(id) {
 function deleteChannel(name) {
   if (confirm(`刪除 #${name}？\n\n裡面所有訊息和圖片都會一起刪除，無法復原。`)) api('POST', '/api/channels/delete', { name }).catch((err) => alert(err.message));
 }
+function archiveChannel(name, on) {
+  if (on && !confirm(`封存 #${name}？\n\n・訊息和圖片都保留，可以隨時看（唯讀，不能再發訊息）\n・派工員在這個頻道的記憶會清除（正在這裡做的工作會停止）\n・在這個頻道執行的排程會停用\n\n之後可以右鍵取消封存。`)) return;
+  api('POST', '/api/channels/archive', { name, archived: on, by: me }).catch((err) => alert(err.message));
+}
+function archiveProject(name, on) {
+  const p = proj(name);
+  const chs = state.channels.filter((c) => c.project === name && !FIXED_CH.has(c.name)).map((c) => '#' + c.name).join('、') || '(無)';
+  if (on && !confirm(`封存專案「${p?.title || name}」？\n\n・保留：頻道 ${chs} 的訊息、交接筆記、任務（唯讀）\n・派工員在這些頻道的記憶會清除（正在做的工作會停止）\n・這些頻道的排程會停用，辦公室裡的房間會收起來\n\n之後可以在左側「📦 封存」右鍵取消封存。`)) return;
+  api('POST', '/api/projects/archive', { name, archived: on, by: me }).catch((err) => alert(err.message));
+}
 function channelMenu(name) {
   const c = chan(name), p = c?.project && proj(c.project);
   const unread = Object.values(state.unread).some(Boolean);
@@ -1184,20 +1230,32 @@ function channelMenu(name) {
     p && { icon: '📁', label: '專案設定', hint: p.title || p.name, run: () => editProject(p.name) },
     p && { icon: '＋', label: '在這個專案新增頻道', run: () => editChannel(null, p.name) },
     '-',
+    c && !FIXED_CH.has(name) && (c.archived
+      ? { icon: '📤', label: '取消封存', hint: p?.archived ? '專案也已封存' : '', disabled: !!p?.archived, run: () => archiveChannel(name, false) }
+      : { icon: '📦', label: '封存頻道', hint: '保留訊息，清除派工員記憶', run: () => archiveChannel(name, true) }),
     c && name !== 'general' && { icon: '🗑', label: '刪除頻道', danger: true, run: () => deleteChannel(name) },
   ];
 }
 function projectMenu(name) {
   const p = proj(name);
   if (!p) return [];
+  if (p.archived) return [
+    { icon: '💬', label: `開啟 #${name}`, disabled: !chan(name), run: () => loadChannel(name) },
+    { icon: '⚙', label: '專案設定', run: () => editProject(name) },
+    '-',
+    { icon: '📤', label: '取消封存專案', hint: '頻道一起恢復', run: () => archiveProject(name, false) },
+  ];
   return [
     { icon: '💬', label: `開啟 #${name}`, run: () => loadChannel(name) },
-    { icon: '📍', label: '在辦公室找到這個房間', run: () => window.office?.focus(name, { zoom: true }) },
+    p.office && { icon: '📍', label: '在辦公室找到這個房間', run: () => window.office?.focus(name, { zoom: true }) },
     { icon: '✓', label: '專案頻道全部標為已讀', run: () => markRead(state.channels.filter((c) => c.project === name).map((c) => c.name)) },
     '-',
     { icon: '⚙', label: '專案設定', run: () => editProject(name) },
     { icon: '＋', label: '新增頻道', run: () => editChannel(null, name) },
     { icon: '📝', label: '寫交接筆記', run: async () => { if (chan(state.channel)?.project !== name) await loadChannel(name); addNote(); } },
+    { icon: '🏢', label: p.office ? '收起辦公室裡的房間' : '在辦公室開一個房間', hint: p.office ? '頻道都還在' : '', run: () => api('POST', '/api/projects/office', { name, office: !p.office }).catch((err) => alert(err.message)) },
+    '-',
+    { icon: '📦', label: '封存專案', hint: '保留內容，清除派工員記憶', run: () => archiveProject(name, true) },
   ];
 }
 function messageMenu(m, img) {
@@ -1236,12 +1294,12 @@ document.addEventListener('contextmenu', (e) => {
   let title = '', items = null;
   const msg = t.closest('.msg[id^="m"]');
   const ch = t.closest('#channels [data-ch]');
-  const sect = !ch && t.closest('#channels .sect')?.querySelector('[data-editproj]');
+  const sect = !ch && (t.closest('#channels .sect')?.querySelector('[data-editproj]') || t.closest('#channels [data-arcproj]'));
   const mem = t.closest('[data-profile]') || t.closest('#office [data-char]');
   const room = t.closest('#office .broom[data-rid]');
   if (msg) { const m = state.messages.get(Number(msg.id.slice(1))); if (m) { title = `${m.author} · #${m.id}`; items = messageMenu(m, t.closest('[data-img]')); } }
   else if (ch) { title = '#' + ch.dataset.ch; items = channelMenu(ch.dataset.ch); }
-  else if (sect) { const p = proj(sect.dataset.editproj); title = `📁 ${p?.title || sect.dataset.editproj}`; items = projectMenu(sect.dataset.editproj); }
+  else if (sect) { const n = sect.dataset.editproj || sect.dataset.arcproj, p = proj(n); title = `📁 ${p?.title || n}${p?.archived ? '（已封存）' : ''}`; items = projectMenu(n); }
   else if (mem) { const n = mem.dataset.profile || mem.dataset.char; title = n; items = memberMenu(n); }
   else if (room) {
     const rid = room.dataset.rid;

@@ -98,7 +98,7 @@ const tools = [
     inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string', description: '新名字，英數字、-、_' } } },
     run: async (a) => { const r = await api('POST', '/api/agents/rename', { body: { name: me, new_name: a.name, session_id: SESSION } }); me = r.name; return `你現在叫「${me}」`; } },
   { name: 'list_projects', description: '列出所有專案和它們的資料夾。', inputSchema: { type: 'object', properties: {} },
-    run: async () => (await api('GET', '/api/projects')).map((p) => `${p.name}${p.title ? `（${p.title}）` : ''}：${p.folders.join('、') || '(無資料夾)'}`).join('\n') || '(還沒有專案，請使用者在網頁建立)' },
+    run: async () => (await api('GET', '/api/projects')).filter((p) => !p.archived).map((p) => `${p.name}${p.title ? `（${p.title}）` : ''}：${p.folders.join('、') || '(無資料夾)'}`).join('\n') || '(還沒有專案，請使用者在網頁建立)' },
   { name: 'join_project', description: '加入專案。傳入 folder（你目前的工作資料夾）就會自動比對專案，或直接傳專案名稱 name。',
     inputSchema: { type: 'object', properties: { folder: { type: 'string', description: '你的工作資料夾絕對路徑' }, name: { type: 'string', description: '專案名稱' } } },
     run: async (a) => {

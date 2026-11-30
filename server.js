@@ -67,6 +67,11 @@ addColumn('messages', 'images', "TEXT DEFAULT '[]'");
 addColumn('notes', 'edited_at', 'INTEGER');
 addColumn('messages', 'depth', 'INTEGER DEFAULT 0'); // how many AI-to-AI hops led to this message (dispatcher loop guard)
 addColumn('projects', 'roles', "TEXT DEFAULT '[]'"); // roles that can see the project's channels (synced to #name and #name-成果)
+addColumn('channels', 'archived', 'INTEGER'); // when it was archived: messages kept read-only, workers forgot it; NULL = in use
+addColumn('projects', 'archived', 'INTEGER');
+const hadOffice = db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'office');
+addColumn('projects', 'office', 'INTEGER DEFAULT 0'); // 1 = the project has its own room in the office; else only channels
+if (!hadOffice) db.exec('UPDATE projects SET office=1'); // projects from before this choice keep the room they had
 let dispatcher = null; // created at the bottom, once every helper exists
 let scheduler = null;  // likewise (lib/scheduler.js)
 db.exec(`UPDATE agents SET base = name WHERE base IS NULL; UPDATE channels SET roles = '[]' WHERE roles IS NULL; UPDATE projects SET roles = '[]' WHERE roles IS NULL;`);
@@ -245,6 +250,30 @@ function deleteChannel(name) {
   for (const w of [...waiters]) if (w.channel === name) w.resolve();
 }
 const PROTECTED_CHANNELS = new Set(['general', SCHEDULE_CHANNEL]);
+// Archiving keeps a channel's messages (read-only) and stops everything that would carry on there:
+// every worker forgets it (memory, queued jobs, auto-continues; a job running there is stopped) and its schedules pause.
+function setChannelArchived(name, on, by) {
+  const c = getChannel(name);
+  if (!c) throw httpError(404, `找不到頻道 #${name}`);
+  if (on && PROTECTED_CHANNELS.has(name)) throw httpError(400, `#${name} 是預設頻道，不能封存`);
+  if (!!c.archived === on) return false;
+  if (on) {
+    systemPost(name, by || 'system', `📦 #${name} 已封存：訊息都保留（唯讀），派工員在這裡的記憶已清除；取消封存後會從頭開始。`);
+    dispatcher?.forgetChannel(name);
+    const paused = db.prepare('SELECT name FROM schedules WHERE channel=? AND enabled=1').all(name);
+    db.prepare('UPDATE schedules SET enabled=0, next_run=NULL WHERE channel=? AND enabled=1').run(name);
+    db.prepare('UPDATE channels SET archived=? WHERE name=?').run(now(), name);
+    for (const w of [...waiters]) if (w.channel === name) w.resolve();
+    if (paused.length) {
+      systemPost(SCHEDULE_CHANNEL, 'system', `⏸ #${name} 封存了，在那裡執行的排程已停用：${paused.map((p) => `「${p.name}」`).join('、')}`);
+      broadcast('schedules', scheduler.list());
+    }
+  } else {
+    db.prepare('UPDATE channels SET archived=NULL WHERE name=?').run(name);
+    systemPost(name, by || 'system', `📤 #${name} 取消封存了，可以繼續使用。`);
+  }
+  return true;
+}
 // Each project gets a work channel (<name>) and a report channel (<name>-成果) for stage results and handoffs.
 const reportName = (project) => normName(`${project}-成果`);
 const reportChannelOf = (project) => {
@@ -261,6 +290,7 @@ const projectsList = () => db.prepare('SELECT * FROM projects ORDER BY created_a
 function matchProject(cwds) {
   let best = null; let len = -1;
   for (const p of projectsList()) {
+    if (p.archived) continue;
     for (const f of p.folders) {
       const nf = normPath(f);
       if (!nf) continue;
@@ -318,6 +348,10 @@ function postMessage({ channel, author, content, reply_to, kind, images, depth }
   content = String(content ?? '');
   if (!content.trim() && !imgs.length) throw httpError(400, 'content required');
   const ch = ensureChannel(channel || 'general', author);
+  if (getChannel(ch).archived) {
+    if (kind === 'system') return null;
+    throw httpError(403, `#${ch} 已封存（唯讀），不能再發訊息；要繼續用請使用者先取消封存`);
+  }
   const imageIds = imgs.map(({ type, buf }) => Number(db.prepare('INSERT INTO images (type, data, created_at) VALUES (?,?,?)').run(type, buf, now()).lastInsertRowid));
   const mentions = parseMentions(content);
   if (reply_to) {
@@ -405,7 +439,7 @@ const routes = {
     if (!q.get('agent')) return list;
     const a = getAgent(normName(q.get('agent')));
     const myRoles = a ? rolesOf(a.name) : [];
-    return list.filter((c) => canView(a, c, myRoles));
+    return list.filter((c) => !c.archived && canView(a, c, myRoles)); // an agent's list leaves out archived channels
   },
   'POST /api/channels': async (req) => {
     const b = await readBody(req);
@@ -423,6 +457,17 @@ const routes = {
     deleteChannel(name);
     broadcast('channels', channelsList());
     return { ok: true };
+  },
+  'POST /api/channels/archive': async (req) => { // { name, archived: true|false, by }
+    const b = await readBody(req);
+    const name = normName(b.name);
+    const c = getChannel(name);
+    if (!c) throw httpError(404, `找不到頻道 #${name}`);
+    const on = b.archived !== false;
+    if (!on && c.project && getProject(c.project)?.archived) throw httpError(400, `#${name} 所屬的專案已封存，請先取消封存專案`);
+    setChannelArchived(name, on, normName(b.by));
+    broadcast('channels', channelsList()); broadcast('agents', agentsList());
+    return getChannel(name);
   },
   // Only humans may delete messages (agents have no tool for it, and the API refuses non-human callers).
   'POST /api/messages/delete': async (req) => {
@@ -503,7 +548,7 @@ const routes = {
     const b = await readBody(req);
     const name = joinSession(b);
     const project = b.project ? normName(b.project) : matchProject(b.cwds);
-    if (project && getProject(project)) db.prepare('UPDATE agents SET project=? WHERE name=?').run(project, name);
+    if (project && getProject(project) && !getProject(project).archived) db.prepare('UPDATE agents SET project=? WHERE name=?').run(project, name);
     broadcast('agents', agentsList());
     const a = getAgent(name);
     return { name, base: a.base, roles: rolesOf(name), project: a.project ? projectInfo(a.project) : null, settings: getSettings() };
@@ -600,6 +645,7 @@ const routes = {
     if (!getAgent(name)) throw httpError(404, `找不到成員 ${name}`);
     const project = b.project ? normName(b.project) : matchProject(b.cwds);
     if (!project || !getProject(project)) throw httpError(404, b.project ? `找不到專案 ${b.project}` : '這個資料夾不屬於任何專案');
+    if (getProject(project).archived) throw httpError(400, `專案 ${project} 已封存，不能加入`);
     db.prepare('UPDATE agents SET project=? WHERE name=?').run(project, name);
     broadcast('agents', agentsList());
     return projectInfo(project);
@@ -668,9 +714,10 @@ const routes = {
     const existed = getProject(name);
     // roles omitted (e.g. an older client) keeps what the project had
     const roles = b.roles !== undefined ? [...new Set((Array.isArray(b.roles) ? b.roles : []).map(normName).filter(Boolean))] : (existed?.roles || []);
-    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)
-        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, updated_at=excluded.updated_at`)
-      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), now(), now());
+    const office = b.office !== undefined ? (b.office ? 1 : 0) : (existed?.office ?? 0); // a new project gets a room only when asked
+    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, updated_at=excluded.updated_at`)
+      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, now(), now());
     ensureChannel(name, normName(b.author) || 'system', name);
     db.prepare('UPDATE channels SET project=? WHERE name=?').run(name, name);
     if (!existed) {
@@ -684,6 +731,33 @@ const routes = {
     }
     broadcast('projects', projectsList()); broadcast('channels', channelsList());
     systemPost(name, normName(b.author) || 'system', existed ? `⚙️ 專案設定已更新` : `📁 專案 **${b.title || name}** 建立了${folders.length ? `\n資料夾：${folders.join('、')}` : ''}\n階段完成時到 #${reportName(name)} 報告成果。`);
+    return getProject(name);
+  },
+  'POST /api/projects/office': async (req) => { // { name, office: true|false } — whether it has a room in the office
+    const b = await readBody(req);
+    const name = normName(b.name);
+    if (!getProject(name)) throw httpError(404, `找不到專案 ${name}`);
+    db.prepare('UPDATE projects SET office=? WHERE name=?').run(b.office ? 1 : 0, name);
+    broadcast('projects', projectsList());
+    return getProject(name);
+  },
+  // Archive: the project and all its channels stay (messages, handoff notes, tasks) but go quiet; see setChannelArchived.
+  'POST /api/projects/archive': async (req) => { // { name, archived: true|false, by }
+    const b = await readBody(req);
+    const name = normName(b.name);
+    const p = getProject(name);
+    if (!p) throw httpError(404, `找不到專案 ${name}`);
+    const on = b.archived !== false, by = normName(b.by);
+    const chs = db.prepare('SELECT name FROM channels WHERE project=? ORDER BY created_at').all(name).map((c) => c.name).filter((c) => !PROTECTED_CHANNELS.has(c));
+    if (on) {
+      for (const ch of chs) setChannelArchived(ch, true, by);
+      db.prepare('UPDATE projects SET archived=? WHERE name=?').run(p.archived || now(), name);
+      db.prepare('UPDATE agents SET project=NULL WHERE project=?').run(name);
+    } else {
+      db.prepare('UPDATE projects SET archived=NULL WHERE name=?').run(name);
+      for (const ch of chs) setChannelArchived(ch, false, by);
+    }
+    broadcast('projects', projectsList()); broadcast('channels', channelsList()); broadcast('agents', agentsList());
     return getProject(name);
   },
   'POST /api/projects/delete': async (req) => {
@@ -706,6 +780,7 @@ const routes = {
     const b = await readBody(req);
     const project = normName(b.project);
     if (!getProject(project)) throw httpError(404, `找不到專案 ${b.project}`);
+    if (getProject(project).archived) throw httpError(403, `專案 ${project} 已封存，不能再寫交接筆記`);
     if (!String(b.content || '').trim()) throw httpError(400, '筆記內容不能是空的');
     const author = normName(b.author) || 'human';
     const r = db.prepare('INSERT INTO notes (project, author, content, created_at) VALUES (?,?,?,?)').run(project, author, String(b.content), now());
@@ -750,6 +825,7 @@ const routes = {
     const by = normName(b.created_by) || 'human';
     const project = b.project && getProject(normName(b.project)) ? normName(b.project) : null;
     const ch = ensureChannel(b.channel || project || 'tasks', by);
+    if (getChannel(ch).archived) throw httpError(403, `#${ch} 已封存，不能新增任務`);
     const assignee = b.assignee ? normName(String(b.assignee).replace(/^@/, '')) : null;
     const r = db.prepare('INSERT INTO tasks (title, description, channel, assignee, status, created_by, created_at, updated_at, project) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(String(b.title), String(b.description || ''), ch, assignee, 'open', by, now(), now(), project);

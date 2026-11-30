@@ -424,6 +424,42 @@ assert.ok(!(await rest('GET', '/api/agents')).find((a) => a.name === 'claude').w
 assert.ok(!(await hasMem('gonech')), 'deleting a channel clears its memory');
 assert.ok(!(await rest('GET', '/api/channels')).some((c) => c.name === 'gonech'), 'the stopped job did not recreate the channel');
 
+step('封存：訊息保留唯讀、派工員記憶清除、排程停用；取消封存後從頭開始');
+await rest('POST', '/api/projects', { name: 'arcp', author: 'boss' });
+await replyIn('arcp', '@codex 做點事');
+assert.ok(await hasMem('arcp'), 'memory before archiving');
+const arcSched = await rest('POST', '/api/schedules', { name: '封存測試', worker: 'codex', channel: 'arcp', prompt: 'x', kind: 'interval', every: 60, by: 'boss' });
+const kept = (await rest('GET', '/api/messages?channel=arcp')).length;
+await rest('POST', '/api/projects/archive', { name: 'arcp', by: 'boss' });
+assert.ok(!(await hasMem('arcp')), 'archiving clears the workers memory there');
+let arcChs = await rest('GET', '/api/channels');
+assert.ok(arcChs.find((c) => c.name === 'arcp').archived && arcChs.find((c) => c.name === 'arcp-成果').archived, 'both project channels archived');
+assert.ok((await rest('GET', '/api/projects')).find((p) => p.name === 'arcp').archived, 'project archived');
+assert.ok((await rest('GET', '/api/messages?channel=arcp')).length > kept, 'messages kept (plus the archive note)');
+await assert.rejects(rest('POST', '/api/messages', { channel: 'arcp', author: 'boss', content: '@codex 還在嗎' }), /已封存/, 'read-only');
+await assert.rejects(rest('POST', '/api/notes', { project: 'arcp', author: 'boss', content: 'n' }), /已封存/);
+assert.equal((await rest('GET', '/api/schedules')).find((x) => x.id === arcSched.id).enabled, false, 'its schedule paused');
+await assert.rejects(rest('POST', '/api/schedules', { id: arcSched.id, enabled: true, by: 'boss' }), /已封存/, 'and cannot be switched back on there');
+assert.match((await rest('GET', '/api/messages?channel=排程&limit=5')).map((m) => m.content).join(' '), /arcp 封存了.*「封存測試」/, '#排程 says which schedules paused');
+await assert.rejects(rest('POST', '/api/channels/archive', { name: 'arcp-成果', archived: false }), /請先取消封存專案/);
+await rest('POST', '/api/projects/archive', { name: 'arcp', archived: false, by: 'boss' });
+arcChs = await rest('GET', '/api/channels');
+assert.ok(!arcChs.find((c) => c.name === 'arcp').archived && !arcChs.find((c) => c.name === 'arcp-成果').archived, 'unarchived with the project');
+assert.doesNotMatch(await replyIn('arcp', '@codex 你好'), /resumed/, 'starts fresh after unarchiving');
+await rest('POST', '/api/schedules/delete', { id: arcSched.id });
+await rest('POST', '/api/projects/delete', { name: 'arcp' });
+await rest('POST', '/api/channels', { name: 'arcch', author: 'boss' });
+await replyIn('arcch', '@claude 你好');
+await rest('POST', '/api/messages', { channel: 'arcch', author: 'boss', content: '@claude 慢慢做 SIMULATE_SLOW' });
+await sleep(1500);
+await rest('POST', '/api/channels/archive', { name: 'arcch', by: 'boss' });
+await sleep(4000);
+assert.ok(!(await rest('GET', '/api/agents')).find((a) => a.name === 'claude').working, 'archiving a channel stops the job there');
+assert.ok(!(await hasMem('arcch')), 'and clears its memory');
+assert.ok((await rest('GET', '/api/channels')).find((c) => c.name === 'arcch').archived, 'the stopped job left it archived');
+await assert.rejects(rest('POST', '/api/channels/archive', { name: 'general' }), /不能封存/);
+await rest('POST', '/api/channels/delete', { name: 'arcch' });
+
 step('回答完卻沒結束的指令列（背景還開著伺服器）：幾秒後停掉，回答照常貼出');
 for (const name of ['claude', 'codex', 'gem']) {
   if (name === 'gem') await rest('POST', '/api/dispatch/worker', { name: 'gem', type: 'gemini', command: FAKE });

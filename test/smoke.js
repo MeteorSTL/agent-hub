@@ -181,6 +181,28 @@ assert.equal((await rest('GET', '/api/notes?project=gone')).length, 0);
 assert.ok(!(await rest('GET', '/api/tasks')).some((t) => t.project === 'gone'));
 assert.ok((await rest('GET', '/api/channels')).some((c) => c.name === 'demo-成果'), 'other projects untouched');
 
+step('封存頻道：AI 看不到、不能發言；專案封存後不會依資料夾加入；辦公室房間要自己選');
+await rest('POST', '/api/channels', { name: 'oldch', author: 'tata' });
+await rest('POST', '/api/messages', { channel: 'oldch', author: 'tata', content: '舊訊息' });
+await rest('POST', '/api/channels/archive', { name: 'oldch', by: 'tata' });
+assert.ok((await rest('GET', '/api/messages?channel=oldch')).some((m) => m.content === '舊訊息'), 'messages kept');
+assert.doesNotMatch(await c1.call('list_channels'), /oldch/, 'agents do not list archived channels');
+await assert.rejects(c1.call('send_message', { channel: 'oldch', content: 'hi' }), /已封存/);
+await rest('POST', '/api/channels/archive', { name: 'oldch', archived: false, by: 'tata' });
+assert.match(await c1.call('list_channels'), /oldch/, 'back after unarchiving');
+await rest('POST', '/api/channels/delete', { name: 'oldch' });
+await rest('POST', '/api/projects', { name: 'shelf', folders: ['D:/tmp/shelf'], author: 'tata' });
+assert.equal((await rest('GET', '/api/projects')).find((p) => p.name === 'shelf').office, 0, 'a new project has no office room unless asked');
+await rest('POST', '/api/projects/office', { name: 'shelf', office: true });
+assert.equal((await rest('GET', '/api/projects')).find((p) => p.name === 'shelf').office, 1);
+await rest('POST', '/api/projects', { name: 'shelf', title: '書架', folders: ['D:/tmp/shelf'], author: 'tata' });
+assert.equal((await rest('GET', '/api/projects')).find((p) => p.name === 'shelf').office, 1, 'saving settings without the field keeps it');
+await rest('POST', '/api/projects/archive', { name: 'shelf', by: 'tata' });
+assert.doesNotMatch(await c1.call('list_projects'), /shelf/, 'agents do not list archived projects');
+await assert.rejects(c1.call('join_project', { name: 'shelf' }), /已封存/);
+assert.equal((await rest('POST', '/api/sessions/preview', { cwds: ['D:/tmp/shelf/src'] })).project, null, 'no auto-join by folder');
+await rest('POST', '/api/projects/delete', { name: 'shelf' });
+
 step('從成員列表移出');
 const waiting = c4.call('wait_for_mentions', { timeout: 30 });
 await new Promise((r) => setTimeout(r, 300));

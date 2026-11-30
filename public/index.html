@@ -936,7 +936,7 @@ function editSchedule(s, d) {
       { key: 'name', label: '名稱', value: s?.name, placeholder: '例如 每日 BTC 新聞追蹤' },
       { key: 'worker', label: '叫誰去做', type: 'select', value: s ? (s.worker || '') : (workers[0]?.value || ''), options: [...workers, { value: '', label: '（不叫派工員，只是提醒）' }], hint: '它會在下面選的頻道被 @，用那個頻道的記憶和專案資料夾做事' },
       { key: 'notify', label: '提醒誰', type: 'select', value: s?.notify || me, options: agentOptions() },
-      { key: 'channel', label: '在哪個頻道', type: 'select', value: s?.channel || curCh, options: state.channels.map((c) => ({ value: c.name, label: `#${c.name}${c.project ? `（📁 ${proj(c.project)?.title || c.project}）` : ''}` })), hint: '預設 #排程，結果都會在那裡；要用專案資料夾或交接筆記的工作，選專案的工作頻道（結果也會記一份到 #排程）' },
+      { key: 'channel', label: '在哪個頻道', type: 'select', value: s?.channel || curCh, options: state.channels.filter((c) => !c.archived || c.name === s?.channel).map((c) => ({ value: c.name, label: `#${c.name}${c.project ? `（📁 ${proj(c.project)?.title || c.project}）` : ''}${c.archived ? '（📦 已封存）' : ''}` })), hint: '預設 #排程，結果都會在那裡；要用專案資料夾或交接筆記的工作，選專案的工作頻道（結果也會記一份到 #排程）' },
       { key: 'watch_url', label: '🌐 監看網頁（選填）', value: s?.watch_url || '', placeholder: 'https://…', hint: '填了網址：每次時間到，Hub 會先自己讀這個網頁，跟上次比，有變化才把「變了什麼」交給派工員（或提醒你）；沒變化就什麼都不做、不用額度。要登入或要執行 JavaScript 才有內容的網頁讀不到' },
       { key: 'watch_match', label: '只看含這些字的行', value: s?.watch_match || '', placeholder: '例如 價格, 庫存（用逗號分開；不填 = 整頁）', hint: '網頁上常常有一直在變的東西（時間、瀏覽數、廣告），只看你在意的部分可以少很多誤報' },
       { key: 'prompt', label: '要做什麼', type: 'textarea', rows: 5, value: s?.prompt, placeholder: '例如：搜尋關於 BTC ETF 過去 24 小時的新聞，挑 3～5 則重點並附連結。' },

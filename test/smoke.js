@@ -175,6 +175,17 @@ await rest('POST', '/api/projects', { name: 'gone', author: 'tata' });
 await rest('POST', '/api/channels', { name: 'gone-extra', project: 'gone', author: 'tata' });
 await rest('POST', '/api/notes', { project: 'gone', author: 'tata', content: 'n' });
 await rest('POST', '/api/tasks', { title: 't', project: 'gone', created_by: 'tata' });
+await rest('POST', '/api/tasks', { title: 't2', channel: 'gone-extra', created_by: 'tata' });
+await rest('POST', '/api/schedules', { name: 'gone-sched', worker: '', notify: 'tata', channel: 'gone', prompt: 'p', kind: 'interval', every: 60, enabled: true, by: 'tata' });
+const lay0 = await rest('GET', '/api/base-layout');
+await rest('POST', '/api/base-layout', { floors: lay0.floors || 1, ...lay0, rooms: { ...(lay0.rooms || {}), 'p:gone': { f: 0, col: 0, span: 4, items: [{ k: 'sofa', x: 0.5, row: 'back' }] } } });
+await rest('POST', '/api/projects/delete', { name: 'gone' });
+assert.ok(!(await rest('GET', '/api/schedules')).some((s) => s.name === 'gone-sched'), "the deleted channel's schedules are deleted too");
+assert.ok(!(await rest('GET', '/api/tasks')).some((t) => t.channel === 'gone-extra'), "tasks in a deleted channel are deleted");
+assert.ok(!('p:gone' in ((await rest('GET', '/api/base-layout')).rooms || {})), "the deleted project's office room is dropped");
+await rest('POST', '/api/projects', { name: 'gone', author: 'tata' }); // same name again: starts empty
+assert.equal((await rest('GET', '/api/messages?channel=gone')).filter((m) => m.content === 'n' || /gone-sched/.test(m.content)).length, 0);
+assert.ok(!(await rest('GET', '/api/schedules')).some((s) => s.channel === 'gone'), 'a new project with the same name gets no old schedules');
 await rest('POST', '/api/projects/delete', { name: 'gone' });
 assert.ok(!(await rest('GET', '/api/channels')).some((c) => c.name.startsWith('gone')), 'project channels deleted');
 assert.equal((await rest('GET', '/api/notes?project=gone')).length, 0);

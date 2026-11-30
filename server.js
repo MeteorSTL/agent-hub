@@ -246,8 +246,26 @@ function deleteChannel(name) {
   }
   db.prepare('DELETE FROM messages WHERE channel=?').run(name);
   db.prepare('DELETE FROM channels WHERE name=?').run(name);
+  db.prepare('DELETE FROM tasks WHERE channel=?').run(name);
   dispatcher?.forgetChannel(name); // workers' memory of it, queued jobs, pending auto-continues
   for (const w of [...waiters]) if (w.channel === name) w.resolve();
+  // its schedules go too: left behind, they would come back to life in a new channel with the same name
+  const gone = db.prepare('SELECT name FROM schedules WHERE channel=?').all(name);
+  if (gone.length) {
+    db.prepare('DELETE FROM schedules WHERE channel=?').run(name);
+    systemPost(SCHEDULE_CHANNEL, 'system', `🗑 #${name} 刪除了，在那裡執行的排程也一起刪除：${gone.map((g) => `「${g.name}」`).join('、')}`);
+    if (scheduler) broadcast('schedules', scheduler.list());
+  }
+}
+// A deleted project's office room (its spot and furniture) is dropped, so a new project with the same name starts empty.
+function dropProjectRooms(names) {
+  const layout = getBaseLayout();
+  if (!layout?.rooms) return;
+  const keys = names.map((n) => 'p:' + n).filter((k) => k in layout.rooms);
+  if (!keys.length) return;
+  for (const k of keys) delete layout.rooms[k];
+  db.prepare("UPDATE settings SET value=? WHERE key='base_layout'").run(JSON.stringify(layout));
+  broadcast('base_layout', layout);
 }
 const PROTECTED_CHANNELS = new Set(['general', SCHEDULE_CHANNEL]);
 // Archiving keeps a channel's messages (read-only) and stops everything that would carry on there:
@@ -769,6 +787,7 @@ const routes = {
     db.prepare('DELETE FROM notes WHERE project=?').run(name);
     db.prepare('DELETE FROM tasks WHERE project=?').run(name);
     db.prepare('UPDATE agents SET project=NULL WHERE project=?').run(name);
+    dropProjectRooms([name]);
     broadcast('projects', projectsList()); broadcast('channels', channelsList());
     return { ok: true };
   },
@@ -942,4 +961,8 @@ dispatcher = createDispatcher({
   roleNames: () => allRoles().map((r) => r.name),
 });
 scheduler = createScheduler({ db, getChannel, postMessage, systemPost, broadcast, normName, SCHEDULE_CHANNEL });
+{ // rooms left from projects deleted before rooms were cleaned up with them
+  const known = new Set(projectsList().map((p) => p.name));
+  dropProjectRooms(Object.keys(getBaseLayout()?.rooms || {}).filter((k) => k.startsWith('p:') && !known.has(k.slice(2))).map((k) => k.slice(2)));
+}
 server.listen(PORT, HOST, () => console.log(`Agent Hub running at http://${HOST}:${PORT}`));

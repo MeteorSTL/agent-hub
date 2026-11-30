@@ -1,146 +1,75 @@
-/* The office: one connected building (floors stacked, rooms side by side) that fills the window.
-   Wheel to zoom in; drag to look around only while zoomed. Simple placeholder art for now. */
-#office { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(#bcdcf6, #e4f1fb 55%, #d8ecd2); touch-action: none; user-select: none; z-index: 0; }
+/* The office: one open-plan floor seen from above at a 2:1 isometric angle (office.js draws the floor and furniture).
+   Wheel to zoom in; drag to look around only while zoomed. Everything on the floor is absolutely placed and layered by
+   z-index (nearer the viewer = higher), so people walk in front of and behind the furniture. */
+#office { position: fixed; inset: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 60%, #eef1f2, #cdd6db); touch-action: none; user-select: none; z-index: 0; }
 #office.zoomed { cursor: grab; }
 #office.panning { cursor: grabbing; }
+#office.bpix .bchar .bl { image-rendering: pixelated; }
 #office .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+#office .oscene, #office .olayer { position: absolute; inset: 0; }
+#office .olayer { pointer-events: none; }
+#office .olayer .bchar { pointer-events: auto; }
 
-/* building shell */
-.b-roof { position: absolute; background: #6f7c99; border-radius: 10px 10px 0 0; box-shadow: inset 0 -8px 0 #5d6987; }
-.b-roof span { position: absolute; left: 24px; top: 12px; color: #fff; font: 800 18px "Segoe UI", "Microsoft JhengHei", sans-serif; letter-spacing: .08em; }
-.b-ground { position: absolute; background: linear-gradient(#8fcf86 0 18px, #7dbb74 18px 26px, #b89068 26px); }
-/* floor numbers only show while editing the layout (with the button that removes an empty floor) */
-.b-flabel { position: absolute; z-index: 20; display: none; align-items: center; gap: 8px; font: 800 15px Consolas, monospace; color: #fff; background: #4d5875; border-radius: 8px; padding: 3px 10px; }
-body.base-edit .b-flabel { display: flex; }
-.b-flabel button { background: #fff; border: 2px solid #e5484d; border-radius: 6px; color: #e5484d; font: 12px "Segoe UI", "Microsoft JhengHei", sans-serif; padding: 0 6px; cursor: pointer; }
-.b-slab { position: absolute; height: 10px; background: #6f7c99; }
+/* floor, walls, zone names painted on the floor */
+.ofloor { position: absolute; left: 0; top: 0; z-index: 0; }
+.ofl { position: absolute; z-index: 1; transform-origin: 0 0; transform: matrix(1, .5, -1, .5, 0, 0); font: 800 30px "Segoe UI", "Microsoft JhengHei", sans-serif; letter-spacing: .12em; color: rgba(70, 55, 40, .2); white-space: nowrap; pointer-events: none; }
 
-/* rooms */
-.broom { position: absolute; overflow: hidden; background: #f4f1ea; box-shadow: inset 0 0 0 4px #6f7c99; }
-.broom .wall { position: absolute; left: 0; right: 0; top: 0; bottom: 56px; background: linear-gradient(#f4f1ea 0 60%, #e6dfd1 60%); }
-.broom .wall::after { content: ''; position: absolute; left: 0; right: 0; top: 60%; height: 6px; background: var(--rt, #d8e4f4); opacity: .55; }
-.broom .ceil { position: absolute; left: 0; right: 0; top: 0; height: 16px; background: #8a97b3; }
-.broom .ceil i { position: absolute; top: 16px; width: 56px; height: 5px; background: #fff7d6; border-radius: 0 0 5px 5px; box-shadow: 0 8px 26px 8px rgba(255,247,214,.4); }
-.broom .flr { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; background: repeating-linear-gradient(90deg, #c99f74 0 64px, #b88b60 64px 67px); border-top: 5px solid #7c8aa8; }
-.broom .door { position: absolute; bottom: 56px; width: 10px; height: 120px; background: #6f7c99; }
-.broom .door.l { left: 0; } .broom .door.r { right: 0; }
-.broom.edge-l .door.l, .broom.edge-r .door.r { top: 0; height: auto; width: 14px; } /* the building's outer wall: no doorway */
-/* corridor: the free space on a floor */
-.broom.blot { background: #e9eef5; }
-.broom.blot .wall { background: linear-gradient(#eef2f8 0 60%, #dde4ee 60%); }
-.broom.blot .wall::after { background: #b8c6dc; }
-.broom.blot .flr { background: repeating-linear-gradient(90deg, #c3cbd8 0 44px, #b5becd 44px 46px); border-top-color: #8e9bb3; }
-.broom.blot .lot { display: none; position: absolute; inset: 40px 20px 70px; border: 3px dashed #4f8df0; border-radius: 12px; place-items: center; color: #2f6ad0; background: rgba(79,141,240,.06); font: 700 15px "Segoe UI", "Microsoft JhengHei", sans-serif; }
-body.base-edit .broom.blot .lot { display: grid; }
-/* elevator: a shaft through every floor, with a door and a floor number on each floor */
-.belev { position: absolute; z-index: 1; background: linear-gradient(90deg, #5d6987 0 8px, #4b5570 8px calc(100% - 8px), #5d6987 calc(100% - 8px)); box-shadow: inset 0 0 0 4px #3d4560; }
-.belev::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: repeating-linear-gradient(#2b3045 0 6px, transparent 6px 12px); opacity: .6; }
-.belev .esign { position: absolute; left: 0; right: 0; top: 18px; text-align: center; color: #fff; font: 700 12px "Segoe UI", "Microsoft JhengHei", sans-serif; letter-spacing: .1em; }
-.belev .esign button { display: none; margin: 4px auto 0; background: #fff; border: 2px solid #e5484d; border-radius: 6px; color: #e5484d; font-size: 12px; padding: 0 6px; cursor: pointer; letter-spacing: 0; }
-body.base-edit .belev .esign button { display: block; }
-body.base-edit .belev { cursor: ew-resize; outline: 3px dashed #4f8df0; outline-offset: -6px; }
-.belev.dragging { opacity: .35; }
-.belev .edoor { position: absolute; height: 136px; background: #c9d1de; border: 4px solid #2f3650; border-bottom: 0; border-radius: 6px 6px 0 0; display: flex; gap: 3px; padding: 4px 4px 0; }
-.belev .edoor i { flex: 1; background: linear-gradient(90deg, #aeb8c9, #d9dfe8); border: 2px solid #7d879c; border-bottom: 0; }
-.belev .eflr { position: absolute; left: 0; right: 0; height: 56px; background: #8e9bb3; border-top: 5px solid #6f7c99; }
-/* each floor of the column is a piece of wall with the door set in it (the shaft only shows where there is no wall art) */
-.belev .eseg { position: absolute; left: 0; right: 0; height: 300px; }
-.belev .eseg .wall { position: absolute; left: 0; right: 0; top: 0; bottom: 56px; background: linear-gradient(#e9edf3 0 60%, #dde3ec 60%); }
-.belev .eseg .ceil { position: absolute; left: 0; right: 0; top: 0; height: 16px; background: #8a97b3; }
-.belev .edoor.slide { background: linear-gradient(#5c3424, #301a14); }
-.belev .eneedle { position: absolute; width: 2px; background: #5a2e1c; border-radius: 2px; transform-origin: 50% 100%; }
-.belev .eneedle::before { content: ''; position: absolute; left: -2px; top: -3px; border: 3px solid transparent; border-bottom: 4px solid #5a2e1c; border-top: 0; }
-.belev.moving .elight { animation: elight .5s steps(2) infinite; }
-@keyframes elight { 50% { filter: brightness(1.6); } }
-/* the two sliding door leaves sit above the people, so someone inside is hidden when they close */
-.bleaves { position: absolute; z-index: 6; pointer-events: none; }
-.bleaves .eleaf { position: absolute; overflow: hidden; }
-.bleaves .eleaf i { position: absolute; top: 0; bottom: 0; width: 50%; background: linear-gradient(90deg, #aeb8c9, #d9dfe8); border: 2px solid #7d879c; border-bottom: 0; transition: transform .6s ease-in-out; }
-.bleaves .eleaf i.l { left: 0; } .bleaves .eleaf i.r { right: 0; }
-.bleaves .eleaf.open i.l { transform: translateX(-96%); } .bleaves .eleaf.open i.r { transform: translateX(96%); }
-.bchar.inlift { visibility: hidden; }
-.belev .elight { position: absolute; left: 50%; width: 26px; margin-left: -13px; height: 18px; border-radius: 9px; background: #1f2430; color: #ffd977; font: 700 12px/18px Consolas, monospace; text-align: center; }
-/* someone riding: a little cab around them, no walking */
-.bchar .cab { display: none; position: absolute; left: -14px; right: -14px; top: -8px; bottom: -6px; background: rgba(255,247,214,.55); border: 3px solid #2f3650; border-radius: 6px; z-index: -1; }
-.bchar.ride .cab { display: none; } /* riders go behind the elevator doors now (see .bleaves) */
-.bchar.ride { z-index: 5; animation: none; }
-.bchar.ride .btag i { display: none; }
-.fu.bench { background: #9aa7bf; border: 3px solid #6f7c99; border-radius: 6px 6px 2px 2px; box-shadow: inset 0 -10px 0 #7f8ca8; }
-.broom.sel { box-shadow: inset 0 0 0 4px var(--rt), 0 0 0 4px var(--rt); }
+/* furniture: one svg per box, drawn in world coordinates (overflow visible) */
+.op { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.op[data-rid] polygon { pointer-events: visiblePainted; cursor: pointer; }
+.op[data-rid]:hover { filter: brightness(1.06); }
+.op .led { fill: #4a4e55; }
+.op.on .led { fill: #5fe08a; }
+#office.editing .op[data-rid^="desk:"] polygon { cursor: grab; }
 
-/* room sign (name, status, unread) */
-.bsign { position: absolute; left: 14px; top: 24px; z-index: 8; background: #fff; color: #2b2d42; border: 2px solid #2b2d42; border-left: 8px solid var(--rt); border-radius: 8px; padding: 3px 10px 4px; font: 13px "Segoe UI", "Microsoft JhengHei", sans-serif; box-shadow: 0 3px 0 rgba(43,45,66,.18); cursor: pointer; max-width: calc(100% - 28px); }
-.bsign b { font-size: 15px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bsign small { color: #5d6680; white-space: nowrap; }
-.bsign .ur { position: absolute; right: -8px; top: -9px; background: #f23f43; color: #fff; font-size: 11px; font-weight: 700; border-radius: 9px; padding: 0 6px; border: 2px solid #fff; }
-.bsign .sz { display: none; gap: 4px; align-items: center; margin-top: 3px; font-size: 12px; color: #5d6680; }
-.bsign .sz button { background: var(--rt); color: #fff; border: 0; border-radius: 5px; width: 22px; height: 20px; line-height: 1; padding: 0; cursor: pointer; }
-body.base-edit .bsign .sz { display: flex; }
-body.base-edit .broom:not(.blot) { cursor: move; }
-body.base-edit .broom:not(.blot)::after { content: ''; position: absolute; inset: 6px; border: 3px dashed var(--rt); border-radius: 6px; pointer-events: none; }
-.broom.dragging { opacity: .35; }
-.bghost { position: absolute; z-index: 30; border: 4px dashed #4f8df0; background: rgba(79,141,240,.16); display: grid; place-items: center; color: #2f6ad0; font: 800 18px "Segoe UI", "Microsoft JhengHei", sans-serif; pointer-events: none; }
-.bghost.bad { border-color: #e5484d; background: rgba(229,72,77,.14); color: #c53036; }
+/* nameplates on the desks' fronts (skewed onto the desk face) */
+.oplate { position: absolute; transform-origin: 0 0; transform: matrix(1, .5, 0, 1, 0, 0); display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
+  background: #fbf7ee; color: #4a3f35; border-radius: 4px; border-left: 6px solid var(--c, #c9b9a5); font: 700 15px "Segoe UI", "Microsoft JhengHei", sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; box-shadow: 0 1px 0 rgba(0, 0, 0, .15); }
+.oplate.off { opacity: .5; }
+.oplate.temp { border-left-style: dashed; font-style: italic; }
+.oplate.me { background: #3b3346; color: #fff; }
+.oplate.free { display: none; }
+#office.editing .oplate { outline: 2px solid #5865f2; cursor: grab; }
+#office.editing .oplate.free { display: flex; background: rgba(255, 255, 255, .55); color: rgba(60, 50, 40, .5); border-left-color: transparent; font-weight: 500; }
+#office.editing .oplate.from { background: #5865f2; color: #fff; }
+#office.editing .oplate.drop { background: #3ba55c; color: #fff; outline-color: #3ba55c; }
 
-/* furniture (side view); every piece stands on the floor line unless it hangs on the wall */
-.fu { position: absolute; }
-.fu.window { background: linear-gradient(#a8d8ff, #e6f5ff); border: 7px solid #fff; border-radius: 6px; box-shadow: inset 0 -22px 0 #8fcf86, 0 3px 0 rgba(0,0,0,.08); }
-.fu.window::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 5px; margin-left: -2px; background: #fff; }
-.fu.board { background: #fbfcfe; border: 5px solid #aab4c3; border-radius: 4px; color: #2b2d42; font: 12px "Segoe UI", "Microsoft JhengHei", sans-serif; display: grid; grid-template-columns: repeat(4, 1fr); align-content: center; text-align: center; }
-.fu.board b { display: block; font-size: 18px; }
-.fu.board .blk b { color: #c0392b; }
-.fu.board .none { grid-column: 1 / -1; color: #8a94a8; }
-.fu.desk { height: 66px; z-index: 3; }
-.fu.desk::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 12px; background: #f7f7f4; border: 3px solid #6f7891; border-radius: 4px; }
-.fu.desk::after { content: ''; position: absolute; left: 6%; right: 6%; top: 12px; bottom: 0; background: #e9edf4; border: 3px solid #6f7891; border-top: 0; border-radius: 0 0 6px 6px; }
-.fu.monitor { width: 44px; height: 32px; background: #2e3443; border: 3px solid #1f2430; border-radius: 4px; z-index: 4; }
-.fu.monitor.on { background: #9fe0ff; box-shadow: 0 0 16px #9fe0ff; animation: scr 1s steps(2) infinite; }
-@keyframes scr { 50% { background: #c4ecff; } }
-.fu.monitor::after { content: ''; position: absolute; left: 16px; top: 100%; width: 8px; height: 9px; background: #1f2430; }
-.fu.shelf { width: 92px; background: repeating-linear-gradient(#b9c2d3 0 5px, transparent 5px 25%), linear-gradient(90deg, #e9786d 0 14%, #6f93e8 14% 28%, #ffd977 28% 40%, #7cc576 40% 54%, transparent 54%); background-color: #eef1f6; border: 5px solid #8a97b3; border-radius: 4px; }
-.fu.plant { width: 40px; height: 62px; background: radial-gradient(circle at 50% 30%, #7cc576 0 36%, transparent 37%), radial-gradient(circle at 28% 48%, #6ab965 0 26%, transparent 27%), radial-gradient(circle at 72% 50%, #6ab965 0 26%, transparent 27%), linear-gradient(transparent 60%, #f2f2f2 60%); }
-.fu.sofa { height: 54px; background: #58c8c4; border: 4px solid #2f8f8b; border-radius: 20px 20px 8px 8px; z-index: 3; }
-.fu.sofa::before { content: ''; position: absolute; left: -12px; right: -12px; bottom: -4px; height: 26px; background: #4ab5b1; border: 4px solid #2f8f8b; border-radius: 12px; }
-.fu.keyboard { width: 34px; height: 7px; background: repeating-linear-gradient(90deg, #f4f4f0 0 4px, #c9cdd6 4px 5px); border: 2px solid #6f7891; border-radius: 2px; }
-.fu.table { width: 66px; height: 40px; }
-.fu.table::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 8px; background: #f7f7f4; border: 3px solid #6f7891; border-radius: 3px; }
-.fu.table::after { content: ''; position: absolute; left: 6px; right: 6px; top: 8px; bottom: 0; border: 3px solid #6f7891; border-top: 0; }
-.fu.coffee { width: 36px; height: 40px; background: #3b4252; border: 3px solid #22262f; border-radius: 5px 5px 3px 3px; }
-.fu.coffee::after { content: ''; position: absolute; left: 9px; top: 8px; width: 12px; height: 8px; background: #9fe0ff; border-radius: 2px; }
-.fu.screen { background: linear-gradient(135deg, #2e3443, #3d4a66); border: 6px solid #22262f; border-radius: 6px; color: #9fe0ff; font: 700 13px/1.65 Consolas, "Microsoft JhengHei", monospace; padding: 8px 12px; overflow: hidden; white-space: nowrap; }
-.fu.bed { height: 34px; background: #fff; border: 3px solid #8a7fb8; border-radius: 6px; z-index: 3; }
-.fu.bed::before { content: ''; position: absolute; left: -3px; bottom: -3px; width: 16px; height: 66px; background: #9b7be0; border: 3px solid #6c55b0; border-radius: 6px 6px 0 0; }
-.fu.blanket { height: 26px; background: repeating-linear-gradient(90deg, #c9b8f3 0 14px, #bba6ee 14px 28px); border: 3px solid #8a7fb8; border-radius: 10px 10px 4px 4px; z-index: 6; }
-.fu.lamp { width: 14px; height: 70px; background: linear-gradient(transparent 40%, #8a97b3 40% 92%, #6f7891 92%); }
-.fu.lamp::before { content: ''; position: absolute; left: -10px; top: 12px; width: 34px; height: 18px; background: #ffd977; border-radius: 40% 40% 4px 4px; box-shadow: 0 10px 30px 8px rgba(255,217,119,.35); }
-.fu.cabinet { width: 64px; background: repeating-linear-gradient(#7d8590 0 30px, #4d5466 30px 34px); border: 4px solid #4d5466; border-radius: 4px; }
-.fu.poster { border: 5px solid #fff; border-radius: 3px; box-shadow: 0 3px 0 rgba(0,0,0,.08); }
-.fu.crate { background: #d6aa72; border: 3px solid #a87a45; border-radius: 3px; box-shadow: inset 0 10px 0 #c58d4f; }
+/* the lobby wall: status screen and schedule board (skewed onto the x = 0 wall) */
+.oscreen, .oboard { position: absolute; transform-origin: 0 0; transform: matrix(1, -.5, 0, 1, 0, 0); box-sizing: border-box; cursor: pointer; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; overflow: hidden; }
+.oscreen { background: #20252c; color: #d6ecff; border: 6px solid #3a3f47; border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.oscreen .sc-s { display: flex; justify-content: space-around; }
+.oscreen .sc-s div { display: flex; flex-direction: column; align-items: center; }
+.oscreen .sc-s b { font-size: 26px; line-height: 1.1; color: #8fd0ff; }
+.oscreen .sc-s span { font-size: 12px; opacity: .75; }
+.oscreen .sc-l { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9fe3b5; }
+.oboard { background: #f7f3e8; color: #4a3f35; border: 5px solid #b08a62; border-radius: 4px; padding: 6px 10px; font-size: 13px; }
+.oboard .sb-h { font-weight: 800; margin-bottom: 3px; }
+.oboard ol { margin: 0; padding: 0; list-style: none; }
+.oboard li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oboard time { font-weight: 700; color: #2f7a8c; margin-right: 6px; }
+.oboard .none { opacity: .6; }
+.oscreen:hover, .oboard:hover { filter: brightness(1.08); }
 
-/* characters (colour-block chibi, front view) */
-.bchar { position: absolute; width: 56px; height: 90px; margin-left: -28px; z-index: 7; cursor: pointer; } /* in front of the elevator doors (z 6) unless riding */
-.bchar.work { z-index: 2; }
-.bchar .head { position: absolute; left: 0; right: 0; top: 0; height: 56px; border-radius: 50%; background: #ffe2cf; border: 2px solid #5a4a5f; overflow: hidden; z-index: 2; }
+/* ---------- people: the element sits on the feet ---------- */
+.bchar { position: absolute; width: 40px; height: 64px; margin-left: -20px; margin-top: -64px; cursor: pointer; }
+.bchar .head { position: absolute; left: 0; right: 0; top: 0; height: 40px; border-radius: 50%; background: #ffe2cf; border: 2px solid #5a4a5f; overflow: hidden; z-index: 2; box-sizing: border-box; }
 .bchar .head::before { content: ''; position: absolute; left: -8%; right: -8%; top: -10%; height: 52%; background: var(--h); border-radius: 50% 50% 30% 30%; }
 .bchar .head::after { content: ''; position: absolute; left: 24%; right: 24%; top: 50%; height: 18%; background: radial-gradient(ellipse, #2b2d42 55%, transparent 60%) left center / 24% 100% no-repeat, radial-gradient(ellipse, #2b2d42 55%, transparent 60%) right center / 24% 100% no-repeat; }
-.bchar .body { position: absolute; left: 14%; right: 14%; top: 50px; height: 30px; background: var(--c); border: 2px solid #5a4a5f; border-radius: 40% 40% 20% 20%; }
-.bchar .legs { position: absolute; left: 30%; right: 30%; top: 78px; height: 12px; background: linear-gradient(90deg, #4a4f63 0 38%, transparent 38% 62%, #4a4f63 62%); }
-.bchar.walk { animation: bbob .42s steps(2) infinite; }
-.bchar.walk .legs { animation: blegs .42s steps(2) infinite; }
-.bchar.work { animation: bbob .55s steps(2) infinite; }
+.bchar .body { position: absolute; left: 14%; right: 14%; top: 36px; height: 20px; background: var(--c); border: 2px solid #5a4a5f; border-radius: 40% 40% 20% 20%; }
+.bchar .legs { position: absolute; left: 30%; right: 30%; top: 56px; height: 8px; background: linear-gradient(90deg, #4a4f63 0 38%, transparent 38% 62%, #4a4f63 62%); }
+.bchar.walk:not(.bart) { animation: bbob .42s steps(2) infinite; }
+.bchar.work:not(.bart) { animation: bbob .55s steps(2) infinite; }
 @keyframes bbob { 50% { translate: 0 -3px; } }
-@keyframes blegs { 50% { background: linear-gradient(90deg, transparent 0 12%, #4a4f63 12% 44%, transparent 44% 56%, #4a4f63 56% 88%, transparent 88%); } }
-.bchar.sleep { width: 50px; height: 50px; margin-left: -25px; z-index: 5; }
-.bchar.sleep .head { height: 50px; }
-.bchar.sleep .head::after { background: linear-gradient(90deg, #2b2d42 0 30%, transparent 30% 70%, #2b2d42 70%); height: 6%; top: 58%; }
-.bchar.sleep .body, .bchar.sleep .legs { display: none; }
-.bchar .zz { position: absolute; left: 46px; top: -10px; font: 800 18px Consolas, monospace; color: #6c55b0; animation: bzz 2.4s infinite; }
+.bchar.sleep:not(.bart) { height: 40px; margin-top: -40px; }
+.bchar.sleep:not(.bart) .body, .bchar.sleep:not(.bart) .legs { display: none; }
+.bchar .zz { display: none; position: absolute; left: 70%; top: -10px; font: 800 18px Consolas, monospace; color: #6c55b0; animation: bzz 2.4s infinite; }
+.bchar.sleep .zz { display: block; }
 @keyframes bzz { 0% { opacity: 0; transform: translate(0, 8px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(14px, -18px); } }
-/* name tag: a soft pill with the member's colour dot; the line under it says what they are doing */
+/* name and status over the head */
 .bchar .btag { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap; z-index: 9; pointer-events: none; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; }
-.bchar .btag b { display: flex; align-items: center; gap: 5px; background: rgba(255, 255, 255, .93); color: #3b3346; border: 1.5px solid color-mix(in srgb, var(--c) 55%, #fff); border-radius: 999px; padding: 1px 9px 1px 6px; font-weight: 700; font-size: 11.5px; line-height: 1.45; box-shadow: 0 1px 3px rgba(40, 30, 60, .18); }
+.bchar .btag b { display: flex; align-items: center; gap: 5px; background: rgba(255, 255, 255, .93); color: #3b3346; border: 1.5px solid color-mix(in srgb, var(--c) 55%, #fff); border-radius: 999px; padding: 1px 9px 1px 6px; font-weight: 700; font-size: 12px; line-height: 1.45; box-shadow: 0 1px 3px rgba(40, 30, 60, .18); }
 .bchar .btag b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
-.bchar .btag i { font-weight: 500; font-size: 10.5px; line-height: 1.5; font-style: normal; color: #5d5470; background: rgba(255, 255, 255, .78); border-radius: 999px; padding: 0 8px; box-shadow: 0 1px 2px rgba(40, 30, 60, .12); }
+.bchar .btag i { font-weight: 500; font-size: 11px; line-height: 1.5; font-style: normal; color: #5d5470; background: rgba(255, 255, 255, .78); border-radius: 999px; padding: 0 8px; box-shadow: 0 1px 2px rgba(40, 30, 60, .12); }
 .bchar .btag i.s-work { color: #2a5cb3; background: rgba(228, 238, 255, .94); }
 .bchar .btag i.s-sleep { color: #6a4fb3; background: rgba(240, 233, 255, .94); }
 .bchar .btag i.s-idle { color: #6f6a5c; }
@@ -150,54 +79,22 @@ body.base-edit .broom:not(.blot)::after { content: ''; position: absolute; inset
 .bchar .btag .bub.pop { animation: bpop .18s ease-out; }
 @keyframes bpop { from { transform: scale(.6); opacity: 0; } }
 .bchar.me .btag b { background: #3b3346; color: #fff; border-color: var(--c); }
+.bchar.sleep .btag { bottom: calc(100% - 4px); }
 
-/* ---------- art: images from public/office-art/ replace the placeholders above, one slot at a time ---------- */
-#office.bsky { background: var(--sky) center bottom / cover no-repeat, #bcdcf6; }
-#office.bpix, #office.bpix * { image-rendering: pixelated; }
-.b-roof.ba { background: var(--img) left top / auto 100% repeat-x; box-shadow: none; border-radius: 0; }
-.b-ground.ba { background: var(--img) left top / auto 100% repeat-x; }
-/* room tiles repeat sideways (rooms are any width): wall 244 tall, ceiling strip 16, floor 56 (world px) */
-.broom.aw .wall { background: var(--wall) var(--bx, 0px) bottom / auto 100% repeat-x; } /* --bx: tiles line up with the building, not the room */
-.broom.aw .wall::after { display: none; }
-.broom.aw:not(.sel) { box-shadow: inset 0 0 0 4px var(--trim, #6f7c99); } /* art.json "trim": the room frame and door posts */
-.broom.aw .door { background: var(--trim, #6f7c99); }
-.broom.awn .wall { background: var(--wains) var(--bx, 0px) bottom / auto 52px repeat-x, var(--wall) var(--bx, 0px) bottom / auto 100% repeat-x; } /* one shared wainscot: rooms line up */
-.broom.ac .ceil { background: var(--ceil) var(--bx, 0px) top / auto 100% repeat-x; }
-.broom.af .flr { background: var(--floor) var(--bx, 0px) top / auto 100% repeat-x; border-top: 0; }
-.broom .ceil i.ba { background: var(--img) center / 100% 100% no-repeat; border-radius: 0; box-shadow: none; }
-/* furniture: a picture instead of the CSS shape; "slice" pictures stretch as 9-slice frames (text stays on top) */
-.fu.ba { background: var(--img) center / 100% 100% no-repeat !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; animation: none !important; }
-.fu.ba9 { background: none !important; border-style: solid !important; border-color: transparent !important; border-radius: 0 !important; box-shadow: none !important; animation: none !important; }
-.fu.ba::before, .fu.ba::after, .fu.ba9::before, .fu.ba9::after { display: none !important; }
-.fu.monitor.ba:not(.on) { filter: brightness(.72) saturate(.55); } /* nobody at this desk: the screen is off */
-.fu.board.ba9 .none { color: inherit; opacity: .75; } /* the image sets the text colour (art.json "color") */
-.belev.ba { background: var(--img) center top / 100% auto repeat-y; box-shadow: none; }
-.belev.ba::before { display: none; }
-.belev .edoor.ba { background: var(--img) center bottom / 100% 100% no-repeat; border: 0; padding: 0; border-radius: 0; }
-.belev .edoor.ba i:not(.eneedle) { display: none; }
-.belev .eseg.aw .wall { background: var(--wall) var(--bx, 0px) bottom / auto 100% repeat-x; }
-.belev .eseg.awn .wall { background: var(--wains) var(--bx, 0px) bottom / auto 52px repeat-x, var(--wall) var(--bx, 0px) bottom / auto 100% repeat-x; }
-.belev .eseg.ac .ceil { background: var(--ceil) var(--bx, 0px) top / auto 100% repeat-x; }
-.belev.bwall::before { display: none; }
-.bleaves .eleaf.ba i { background: var(--l) center / 100% 100% no-repeat; border: 0; }
-.bleaves .eleaf.ba i.r { background-image: var(--r); }
-.belev .eflr.ba { background: var(--img) var(--bx, 0px) top / auto 100% repeat-x; border-top: 0; }
-.belev.ba .elight { background: #4a2e22; color: #ffd58a; box-shadow: 0 0 0 2px #c8923f; } /* a warm lamp to go with an image shaft */
 /* characters from a sprite sheet: one row per action, frames left to right, drawn facing right.
    The strip holds the whole sheet (plus optional colour layers) and slides one frame at a time. */
-.bchar.bart { width: var(--dw); height: var(--dh); margin-left: calc(var(--dw) / -2); animation: none; }
+.bchar.bart { width: var(--dw); height: var(--dh); margin-left: calc(var(--dw) / -2); margin-top: calc(var(--dh) * -1); }
 .bchar.bart .bspr { position: absolute; inset: 0; overflow: hidden; --r: var(--idle-r); --n: var(--idle-n); --t: var(--idle-t); }
 .bchar.bart.walk .bspr { --r: var(--walk-r); --n: var(--walk-n); --t: var(--walk-t); }
 .bchar.bart.work .bspr { --r: var(--work-r); --n: var(--work-n); --t: var(--work-t); }
 .bchar.bart.sleep .bspr { --r: var(--sleep-r); --n: var(--sleep-n); --t: var(--sleep-t); }
-.bchar.bart.ride .bspr { --r: var(--ride-r); --n: var(--ride-n); --t: var(--ride-t); }
 .bchar.bart.act-coffee .bspr { --r: var(--coffee-r); --n: var(--coffee-n); --t: var(--coffee-t); }
 .bchar.bart.act-read .bspr { --r: var(--read-r); --n: var(--read-n); --t: var(--read-t); }
 .bchar.bart.act-snack .bspr { --r: var(--snack-r); --n: var(--snack-n); --t: var(--snack-t); }
 .bchar.bart.act-chat .bspr { --r: var(--chat-r); --n: var(--chat-n); --t: var(--chat-t); }
 .bchar.bart.act-chatcoffee .bspr { --r: var(--chatcoffee-r); --n: var(--chatcoffee-n); --t: var(--chatcoffee-t); }
 .bchar.bart.act-chatsnack .bspr { --r: var(--chatsnack-r); --n: var(--chatsnack-n); --t: var(--chatsnack-t); }
-/* a sheet without that action's row: idle frames plus the thing in hand */
+/* a sheet without that action's row (or no sheet): the thing in hand */
 .bchar.prop::after { position: absolute; right: 18%; bottom: 40%; font-size: 15px; line-height: 1; z-index: 3; pointer-events: none; animation: bsip 2.6s ease-in-out infinite; }
 .bchar.prop.left::after { right: auto; left: 18%; }
 .bchar.prop.act-coffee::after { content: "☕"; }
@@ -207,7 +104,7 @@ body.base-edit .broom:not(.blot)::after { content: ''; position: absolute; inset
 .bchar.prop.act-chatcoffee::after { content: "☕"; }
 .bchar.prop.act-chatsnack::after { content: "🍪"; }
 @keyframes bsip { 0%, 70%, 100% { transform: translateY(0); } 80%, 90% { transform: translateY(-6px); } }
-.bchar.bart.left .bspr { transform: scaleX(-1); }
+.bchar.left .bspr, .bchar.left:not(.bart) .head::after { transform: scaleX(-1); }
 .bchar .bstrip { position: absolute; left: 0; top: calc(var(--r) * var(--dh) * -1); width: calc(var(--cols) * var(--dw)); height: calc(var(--rows) * var(--dh)); isolation: isolate; animation: bstrip var(--t) steps(var(--n)) infinite; }
 @keyframes bstrip { to { transform: translateX(calc(var(--n) * var(--dw) * -1)); } }
 .bchar .bl { position: absolute; inset: 0; background-position: center; background-size: 100% 100%; background-repeat: no-repeat; }
@@ -216,155 +113,3 @@ body.base-edit .broom:not(.blot)::after { content: ''; position: absolute; inset
 .bchar .bl.bt { background-color: var(--c); }
 .bchar .bl.bh { background-color: var(--h); }
 .bchar.bart .zz { left: auto; right: -6px; top: 30%; }
-
-/* ---------- art sets with "partition": one seamless building instead of framed boxes ----------
-   Rooms, corridors and elevator bays sit edge to edge; each side of a shared wall draws half of it: the wall above a
-   doorway (--dh tall) with a trim under it and a casing down the opening. Outer walls (building.shell-l/-r) stand
-   in the margins, so the outermost rooms need no wall of their own. */
-#office.bsoft .broom:not(.sel) { box-shadow: none; }
-#office.bsoft .broom, #office.bsoft .belev { background: none; } /* only the tiles paint: a box colour would bleed into the anti-aliased edge between two spaces */
-#office.bsoft .belev { box-shadow: none; } #office.bsoft .belev::before { display: none; }
-#office.bsoft :is(.broom, .eseg) .door { top: 0; bottom: 56px; height: auto; width: 10px; }
-#office.bsoft :is(.broom, .eseg) .door.l { left: 0; background:
-  linear-gradient(var(--pt), var(--pt)) left 0 bottom var(--dh) / 10px 6px no-repeat,
-  linear-gradient(var(--pt), var(--pt)) left 7px bottom 0 / 3px var(--dh) no-repeat,
-  linear-gradient(var(--pw), var(--pw)) left 0 top 0 / 7px calc(100% - var(--dh)) no-repeat; }
-#office.bsoft :is(.broom, .eseg) .door.r { right: 0; left: auto; background:
-  linear-gradient(var(--pt), var(--pt)) right 0 bottom var(--dh) / 10px 6px no-repeat,
-  linear-gradient(var(--pt), var(--pt)) left 0 bottom 0 / 3px var(--dh) no-repeat,
-  linear-gradient(var(--ps), var(--ps)) left 3px top 0 / 3px calc(100% - var(--dh)) no-repeat,
-  linear-gradient(var(--pw), var(--pw)) left 3px top 0 / 7px calc(100% - var(--dh)) no-repeat; }
-#office.bshell .broom.edge-l .door.l, #office.bshell .broom.edge-r .door.r { display: none; }
-.b-shell { position: absolute; background: var(--img) left top / 100% auto repeat-y; }
-#office.bsoft .bsign { border: 0; border-left: 6px solid var(--rt); color: #4a3a36; box-shadow: 0 2px 8px rgba(90,60,40,.2); }
-#office.bsoft .belev .esign { color: #7a5646; }
-#office.bsoft .belev .elight { background: #4a2e22; color: #ffd58a; box-shadow: 0 0 0 2px #c8923f; }
-
-/* ---------- 2.5D "box" art sets: open-front rooms drawn by office.js, furniture and people layered by depth ---------- */
-#office.bbox .broom, #office.bbox .belev { background: var(--bbody, #c9a57a); box-shadow: none; overflow: hidden; }
-#office.bbox .broom:not(.sel) { box-shadow: none; }
-#office.bbox .belev::before { display: none; }
-#office.bbox .belev { z-index: auto; }
-#office.bbox .bxs { position: absolute; left: 0; top: 0; pointer-events: none; }
-#office.bbox .bxf { z-index: 900; } /* the cut slab and the posts over the doorways */
-#office.bbox .bxi { position: absolute; background: var(--img) center / 100% 100% no-repeat; }
-#office.bbox .bxt { position: absolute; transform-origin: 0 0; pointer-events: none; overflow: hidden; container-type: size; } /* text sizes follow the surface (cqw) */
-/* the task board: four numbers over their labels, thin dividers between them; the lobby screen: three stats in columns, the news line under them */
-#office.bbox .bxt.board { display: flex; align-items: center; justify-content: center; padding: 4px 8px; color: var(--bd-fg, #7a685c); font: 11px/1.2 var(--bd-ff, "Microsoft JhengHei", "Segoe UI", sans-serif); }
-#office.bbox .bxt.board .bd-g { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
-#office.bbox .bxt.board .bd-g > div { display: flex; flex-direction: column; align-items: center; gap: 8cqh; padding: 2px 0; border-left: 1px solid var(--bd-line, rgba(74, 58, 54, .16)); }
-#office.bbox .bxt.board .bd-g > div:first-child { border-left: 0; }
-#office.bbox .bxt.board b { font: 600 clamp(12px, min(19cqw, 46cqh), 44px)/1 var(--bd-nf, "Segoe UI", "Microsoft JhengHei", sans-serif); color: var(--bd-num, #4a3a36); font-variant-numeric: tabular-nums; }
-#office.bbox .bxt.board span { font-size: clamp(7px, 6cqw, 15px); letter-spacing: .02em; white-space: nowrap; }
-#office.bbox .bxt.board .blk b { color: var(--bd-blk, #c96f5a); }
-#office.bbox .bxt.board .none { display: flex; align-items: center; gap: 8px; font-size: clamp(8px, 8cqw, 16px); letter-spacing: .06em; color: var(--bd-fg, #7a685c); }
-#office.bbox .bxt.board .none b { font-size: 1.25em; color: var(--bd-ok, #6f9a6a); }
-#office.bbox .bxt.screen { display: flex; flex-direction: column; justify-content: center; gap: 7px; padding: 6px 8px; white-space: nowrap; color: var(--sc-fg, #ffd98a);
-  font: 12px/1.3 var(--sc-ff, "Microsoft JhengHei", "Segoe UI", sans-serif); text-shadow: var(--sc-glow, 0 0 6px rgba(255, 200, 110, .35)); }
-#office.bbox .bxt.screen .sc-s { display: grid; grid-template-columns: repeat(3, 1fr); }
-#office.bbox .bxt.screen .sc-s > div { display: flex; align-items: baseline; justify-content: center; gap: 2cqw; border-left: 1px solid var(--sc-line, rgba(255, 217, 138, .22)); }
-#office.bbox .bxt.screen .sc-s > div:first-child { border-left: 0; }
-#office.bbox .bxt.screen .sc-s b { font: 600 clamp(11px, min(13cqw, 36cqh), 32px)/1 var(--sc-nf, "Segoe UI", sans-serif); color: var(--sc-num, #ffe7b8); font-variant-numeric: tabular-nums; }
-#office.bbox .bxt.screen .sc-s span { font-size: clamp(7px, 6cqw, 15px); letter-spacing: .02em; color: var(--sc-dim, #c9a86a); }
-#office.bbox .bxt.screen .sc-l { font-size: clamp(8px, 7cqw, 17px); text-align: center; overflow: hidden; text-overflow: ellipsis; padding-top: 5px; border-top: 1px solid var(--sc-line, rgba(255, 217, 138, .22)); letter-spacing: .04em; }
-#office.bbox .bsign { top: calc(var(--slab, 22px) + 10px); z-index: 2000; }
-#office.bbox .broom.sel::before { content: ''; position: absolute; inset: 0; border: 4px solid var(--rt); z-index: 1900; pointer-events: none; }
-body.base-edit #office.bbox .broom:not(.blot)::after { z-index: 1900; }
-#office.bbox .bchar { scale: var(--k, 1); transform-origin: 50% 100%; }
-#office.bbox .belev .esign { top: 3px; color: #f1dcc0; z-index: 2; }
-#office.bbox .belev .elight { background: #4a2e22; color: #ffd58a; box-shadow: none; height: 16px; line-height: 16px; font-size: 11px; width: 22px; margin-left: -11px; }
-#office.bbox .belev .edoor.ba { border: 0; }
-#office.bbox .b-roof.ba { background: var(--img) left top / 100% 100% no-repeat; }
-#office.bbox .b-roof span { top: auto; bottom: 18px; font-size: 17px; color: #fff4e2; letter-spacing: .18em; }
-#office.bbox .bghost { z-index: 2100; }
-#office.bbox .b-flabel { z-index: 2050; }
-/* arranging furniture (edit mode): drag a piece, × removes it, the sign's list adds one */
-body.base-edit #office.bbox .bxi.ed { cursor: grab; }
-body.base-edit #office.bbox .bxi.ed:hover { outline: 2px dashed #4f8df0; outline-offset: 2px; }
-#office.bbox .bxi button[data-delitem] { display: none; position: absolute; right: -8px; top: -8px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; background: #e5484d; color: #fff; font: 700 13px/1 "Segoe UI", sans-serif; padding: 0; cursor: pointer; }
-body.base-edit #office.bbox .bxi.ed:hover button[data-delitem] { display: block; }
-.bsign .sz button.wide { width: auto; padding: 0 6px; }
-.bsign .bpal { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-width: 260px; }
-.bsign .bpal button { background: #fffaf0; border: 2px solid var(--rt); border-radius: 6px; color: #4a3a36; font: 12px "Segoe UI", "Microsoft JhengHei", sans-serif; padding: 1px 6px; cursor: pointer; }
-.bsign .bpal button:hover { background: var(--rt); color: #fff; }
-
-/* ---------- UI skins: an art set's "ui" (art.json) restyles the room signs, people's tags and bubbles, the task board and the lobby screen ---------- */
-#office[data-skin] { --ui-ff: "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif; }
-#office[data-skin] .bsign { background: var(--sg-bg); color: var(--sg-fg); border: var(--sg-bd); border-top: var(--sg-top, var(--sg-bd)); border-radius: var(--sg-rad, 6px);
-  box-shadow: var(--sg-sh); padding: 6px 13px 7px; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
-#office[data-skin] .bsign b { font: 600 14px/1.3 var(--sg-ff, var(--ui-ff)); letter-spacing: var(--sg-ls, .04em); }
-#office[data-skin] .bsign b::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--rt); margin-right: 8px; vertical-align: .2em; box-shadow: 0 0 0 2px color-mix(in srgb, var(--rt) 25%, transparent); }
-#office[data-skin] .bsign small { display: block; margin-top: 2px; padding-left: 14px; color: var(--sg-sub); font: 11px/1.4 var(--ui-ff); letter-spacing: .03em; }
-#office[data-skin] .bsign .ur { border-color: var(--sg-bg); }
-#office[data-skin] .bchar .btag b { background: var(--tg-bg); color: var(--tg-fg); border: 1px solid var(--tg-bd); box-shadow: var(--tg-sh, 0 2px 6px rgba(0, 0, 0, .18));
-  font: 600 11px/1.5 var(--ui-ff); letter-spacing: .03em; padding: 1px 10px 1px 7px; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
-#office[data-skin] .bchar .btag i { background: var(--st-bg); color: var(--st-fg); border: 1px solid var(--st-bd, transparent); box-shadow: none; font: 10.5px/1.55 var(--ui-ff); letter-spacing: .03em; padding: 0 9px; }
-#office[data-skin] .bchar .btag i.s-work { color: var(--st-work); background: var(--st-bg); }
-#office[data-skin] .bchar .btag i.s-sleep { color: var(--st-sleep); background: var(--st-bg); }
-#office[data-skin] .bchar .btag i.s-call { color: var(--st-call); background: var(--st-bg); }
-#office[data-skin] .bchar .btag i.s-idle { color: var(--st-fg); }
-#office[data-skin] .bchar .btag i.s-npc { color: var(--st-fg); background: var(--st-bg); outline-color: var(--tg-bd); }
-#office[data-skin] .bchar .btag .bub { background: var(--bb-bg); color: var(--bb-fg); border: 1px solid var(--bb-bd); border-radius: var(--bb-rad, 10px); font: 12px/1.45 var(--ui-ff); box-shadow: 0 3px 10px rgba(0, 0, 0, .16); }
-#office[data-skin] .bchar.me .btag b { background: var(--me-bg); color: var(--me-fg); border-color: var(--c); }
-
-/* 行政主管: walnut and brass plaques, amber screen */
-#office[data-skin="exec"] { --sg-bg: rgba(30, 23, 18, .9); --sg-fg: #f3e8d6; --sg-sub: #c2a985; --sg-bd: 1px solid rgba(176, 140, 92, .55); --sg-top: 2px solid #b08c5c; --sg-rad: 3px;
-  --sg-sh: 0 6px 16px rgba(0, 0, 0, .35); --sg-ff: "Noto Serif TC", "PMingLiU", "MingLiU", Georgia, serif; --sg-ls: .08em;
-  --tg-bg: rgba(30, 23, 18, .84); --tg-fg: #f3e8d6; --tg-bd: rgba(176, 140, 92, .6); --st-bg: rgba(30, 23, 18, .62); --st-fg: #d2bd9c;
-  --st-work: #9fc0ff; --st-sleep: #c9b6ff; --st-call: #ffb98a; --bb-bg: #f7f0e4; --bb-fg: #3a2e26; --bb-bd: rgba(176, 140, 92, .7); --bb-rad: 6px; --me-bg: #b08c5c; --me-fg: #1e1712;
-  --bd-fg: #7c6a58; --bd-num: #3a2e26; --bd-line: rgba(58, 46, 38, .16); --bd-blk: #b5523a; --bd-nf: "Noto Serif TC", Georgia, serif;
-  --sc-fg: #f2c27a; --sc-num: #ffdcaa; --sc-dim: #b8915e; --sc-line: rgba(242, 194, 122, .22); --sc-glow: 0 0 6px rgba(255, 180, 90, .4); }
-/* 黑木質感: matte black plates with a warm LED line */
-#office[data-skin="noir"] { --sg-bg: rgba(18, 18, 18, .9); --sg-fg: #f2f2f2; --sg-sub: #a2a2a2; --sg-bd: 1px solid #333; --sg-top: 2px solid #e0a766; --sg-rad: 2px;
-  --sg-sh: 0 6px 18px rgba(0, 0, 0, .45); --sg-ls: .06em;
-  --tg-bg: rgba(18, 18, 18, .86); --tg-fg: #f0f0f0; --tg-bd: rgba(224, 167, 102, .55); --st-bg: rgba(18, 18, 18, .66); --st-fg: #c4c4c4;
-  --st-work: #9fc0ff; --st-sleep: #c9b6ff; --st-call: #ffb98a; --bb-bg: #1c1c1c; --bb-fg: #f0f0f0; --bb-bd: rgba(224, 167, 102, .5); --bb-rad: 4px; --me-bg: #e0a766; --me-fg: #141414;
-  --bd-fg: #6a6a6a; --bd-num: #1e1e1e; --bd-line: rgba(0, 0, 0, .14); --bd-blk: #c0583a;
-  --sc-fg: #e9e9e9; --sc-num: #ffffff; --sc-dim: #9a9a9a; --sc-line: rgba(255, 255, 255, .16); --sc-glow: 0 0 6px rgba(255, 255, 255, .25); }
-/* 都會精品: frosted glass on marble */
-#office[data-skin="luxe"] { --sg-bg: rgba(252, 252, 250, .86); --sg-fg: #262626; --sg-sub: #7a756f; --sg-bd: 1px solid rgba(0, 0, 0, .08); --sg-top: 2px solid #b9a27a; --sg-rad: 4px;
-  --sg-sh: 0 6px 18px rgba(0, 0, 0, .14); --sg-ls: .08em;
-  --tg-bg: rgba(255, 255, 255, .9); --tg-fg: #262626; --tg-bd: rgba(0, 0, 0, .12); --tg-sh: 0 2px 8px rgba(0, 0, 0, .12); --st-bg: rgba(255, 255, 255, .74); --st-fg: #6f6a64;
-  --st-work: #2f5fae; --st-sleep: #6a50b0; --st-call: #b5541c; --bb-bg: rgba(255, 255, 255, .95); --bb-fg: #262626; --bb-bd: rgba(0, 0, 0, .1); --bb-rad: 6px; --me-bg: #262626; --me-fg: #fff;
-  --bd-fg: #7a756f; --bd-num: #262626; --bd-line: rgba(0, 0, 0, .1); --bd-blk: #b5523a;
-  --sc-fg: #dfe7ef; --sc-num: #ffffff; --sc-dim: #93a0ad; --sc-line: rgba(223, 231, 239, .18); --sc-glow: 0 0 6px rgba(190, 215, 255, .3); }
-/* 原木日系: soft oak and linen tags */
-#office[data-skin="oak"] { --sg-bg: rgba(252, 247, 238, .94); --sg-fg: #4a3b2c; --sg-sub: #8d775b; --sg-bd: 1px solid #e6d6bd; --sg-rad: 10px;
-  --sg-sh: 0 4px 12px rgba(120, 90, 50, .16); --sg-ls: .05em;
-  --tg-bg: rgba(255, 252, 245, .94); --tg-fg: #4a3b2c; --tg-bd: #e2d1b6; --tg-sh: 0 2px 6px rgba(120, 90, 50, .14); --st-bg: rgba(255, 252, 245, .8); --st-fg: #8d775b;
-  --st-work: #3c6fb0; --st-sleep: #7a5fb5; --st-call: #b8662c; --bb-bg: #fffcf5; --bb-fg: #4a3b2c; --bb-bd: #e2d1b6; --bb-rad: 12px; --me-bg: #8a6a45; --me-fg: #fff;
-  --bd-fg: #8d775b; --bd-num: #4a3b2c; --bd-line: rgba(74, 59, 44, .14); --bd-blk: #c06a4a;
-  --sc-fg: #f4e4c8; --sc-num: #fff6e4; --sc-dim: #bea47e; --sc-line: rgba(244, 228, 200, .2); --sc-glow: 0 0 6px rgba(255, 220, 160, .3); }
-/* 奶油風: round cream pills */
-#office[data-skin="cream"] { --sg-bg: rgba(255, 250, 243, .95); --sg-fg: #6b5848; --sg-sub: #ab9682; --sg-bd: 1px solid #efe2d0; --sg-rad: 16px;
-  --sg-sh: 0 6px 16px rgba(170, 140, 110, .2); --sg-ls: .05em;
-  --tg-bg: rgba(255, 250, 243, .96); --tg-fg: #6b5848; --tg-bd: #ecdcc6; --tg-sh: 0 2px 8px rgba(170, 140, 110, .18); --st-bg: rgba(255, 250, 243, .84); --st-fg: #ab9682;
-  --st-work: #5a7fb8; --st-sleep: #8a72b8; --st-call: #c07a4a; --bb-bg: #fffaf3; --bb-fg: #6b5848; --bb-bd: #ecdcc6; --bb-rad: 16px; --me-bg: #c9a98a; --me-fg: #fff;
-  --bd-fg: #ab9682; --bd-num: #6b5848; --bd-line: rgba(107, 88, 72, .12); --bd-blk: #c98a72;
-  --sc-fg: #f6e6d2; --sc-num: #fff8ee; --sc-dim: #c8b096; --sc-line: rgba(246, 230, 210, .2); --sc-glow: 0 0 6px rgba(255, 225, 190, .3); }
-
-/* ---------- 排程室: the "next runs" board (a dark surface in every set) and live clock hands (the clock pictures have none) ---------- */
-#office.bbox .bxt.schedboard { display: flex; flex-direction: column; gap: 5px; padding: 5px 9px; color: var(--sb-fg, #e9eef1);
-  font: 12px/1.25 var(--sb-ff, "Microsoft JhengHei", "Segoe UI", sans-serif); }
-#office.bbox .bxt.schedboard .sb-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-bottom: 3px; border-bottom: 1px solid var(--sb-line, rgba(255, 255, 255, .18));
-  font-size: clamp(8px, 6.4cqw, 15px); font-weight: 700; letter-spacing: .12em; color: var(--sb-head, #ffd98a); }
-#office.bbox .bxt.schedboard .sb-h em { font-style: normal; font-weight: 400; font-size: .82em; letter-spacing: .04em; color: var(--sb-dim, #a3b2bc); }
-#office.bbox .bxt.schedboard .sb-l { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3cqh; }
-#office.bbox .bxt.schedboard .sb-l li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px; align-items: baseline; white-space: nowrap; font-size: clamp(7px, 5.6cqw, 13px); }
-#office.bbox .bxt.schedboard .sb-l time { font: 600 1em/1.2 var(--sb-nf, "Segoe UI", sans-serif); color: var(--sb-time, #ffd98a); font-variant-numeric: tabular-nums; }
-#office.bbox .bxt.schedboard .sb-l b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-#office.bbox .bxt.schedboard .sb-l i { font-style: normal; font-size: .9em; color: var(--sb-dim, #a3b2bc); }
-#office.bbox .bxt.schedboard .none { flex: 1; display: flex; align-items: center; justify-content: center; font-size: clamp(8px, 6.4cqw, 14px); letter-spacing: .06em; color: var(--sb-dim, #a3b2bc); }
-#office.bbox .bxt.clock { overflow: visible; }
-#office.bbox .bxt.clock i { position: absolute; left: 50%; top: 50%; border-radius: 3px; background: var(--ck-hand, #2e2622); box-shadow: 0 0 0 .5px rgba(255, 255, 255, .45);
-  transform-origin: 50% 100%; transform: translate(-50%, -100%) rotate(var(--a)); }
-#office.bbox .bxt.clock .ch-h { width: 7cqw; height: 27cqh; }
-#office.bbox .bxt.clock .ch-m { width: 4.5cqw; height: 39cqh; }
-#office.bbox .bxt.clock .ch-c { width: 11cqw; height: 11cqw; border-radius: 50%; transform: translate(-50%, -50%); background: var(--ck-pin, #b5523a); }
-.fu.board.sched { grid-template-columns: 1fr 1fr; text-align: left; padding: 0 10px; color: #5d6680; }
-.fu.board.sched b { font-size: 13px; color: #2b2d42; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#office[data-skin="exec"] { --sb-head: #f2c27a; --sb-time: #ffd9a0; --sb-fg: #f3e8d6; --sb-dim: #b8a184; --sb-line: rgba(242, 194, 122, .25); --ck-hand: #2a1f18; --ck-pin: #b08c5c; }
-#office[data-skin="noir"] { --sb-head: #e0a766; --sb-time: #ffffff; --sb-fg: #e9e9e9; --sb-dim: #9a9a9a; --sb-line: rgba(255, 255, 255, .16); --ck-hand: #111; --ck-pin: #e0a766; }
-#office[data-skin="luxe"] { --sb-head: #d9c49a; --sb-time: #ffffff; --sb-fg: #e6ebef; --sb-dim: #97a3ad; --sb-line: rgba(230, 235, 239, .18); --ck-hand: #262626; --ck-pin: #b9a27a; }
-#office[data-skin="oak"] { --sb-head: #f4dcae; --sb-time: #fff6e4; --sb-fg: #f4e8d4; --sb-dim: #bfa88a; --sb-line: rgba(244, 232, 212, .2); --ck-hand: #4a3b2c; --ck-pin: #c06a4a; }
-#office[data-skin="cream"] { --sb-head: #f6dcbc; --sb-time: #fff8ee; --sb-fg: #f6eadb; --sb-dim: #c8b096; --sb-line: rgba(246, 234, 219, .2); --ck-hand: #6b5848; --ck-pin: #c98a72; }

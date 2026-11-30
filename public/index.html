@@ -277,10 +277,10 @@
   <span class="brand"><span class="dot"></span>Agent Hub</span>
   <span class="stats" id="hstats"></span>
   <span class="sp"></span>
-  <span class="editbar"><button class="hb" id="haddfloor">＋ 樓層</button><button class="hb" id="haddelev">＋ 電梯</button><button class="hb" id="hreset">恢復預設</button><select class="hb" id="hart" title="房屋風格（家具和牆面的樣式，只影響這個視窗）"></select></span>
-  <button class="hb on" id="hedit" title="結束調整配置">✓<span class="lbl"> 完成配置</span></button>
+  <span class="editbar"><span class="stats">把工位上的名牌拖到別的工位就能換位子</span><button class="hb" id="hreset">重新自動分配</button></span>
+  <button class="hb on" id="hedit" title="結束調整座位">✓<span class="lbl"> 完成</span></button>
   <button class="hb" id="hchat" title="聊天視窗">💬<span class="lbl"> 聊天</span></button>
-  <button class="hb" data-hmenu="office" title="辦公室：全景、找房間、調整配置、檔案室">🏢<span class="lbl"> 辦公室</span><span class="caret">▾</span></button>
+  <button class="hb" data-hmenu="office" title="辦公室：全景、找人、調整座位、交接筆記">🏢<span class="lbl"> 辦公室</span><span class="caret">▾</span></button>
   <button class="hb" data-hmenu="team" title="團隊：成員、任務、專案與交接筆記">👥<span class="lbl"> 團隊</span><span class="caret">▾</span></button>
   <button class="hb" data-hmenu="tools" title="自動化與設定：排程、派工員、設定">🧰<span class="lbl"> 工具</span><span class="caret">▾</span></button>
 </div>
@@ -683,7 +683,6 @@ function editProject(name) {
       { key: 'folders', label: '允許修改的資料夾', hint: '一行一個；agent 會依工作資料夾自動加入專案', type: 'textarea', value: p?.folders.join('\n'), placeholder: 'D:\\Projects\\my-app' },
       { key: 'description', label: '說明', type: 'textarea', rows: 2, value: p?.description },
       { key: 'rules', label: '專案規則', hint: '會告訴每個加入的 agent', type: 'textarea', rows: 4, value: p?.rules, placeholder: '例如：只用 TypeScript；改動前先開任務；不要改 .env' },
-      { key: 'office', label: '🏢 在辦公室有自己的房間', type: 'checkbox', value: p ? !!p.office : false, hint: '不勾的話只有頻道，在這個專案工作的成員會出現在大廳。之後也可以在專案的右鍵選單切換' },
       { key: 'roles', label: '可以看到這個專案的身分組', hint: `會同步到 #${p?.name || '代號'} 和 #${p?.name || '代號'}-成果；之後在專案下新開的頻道也會預設套用。都不勾 = 所有人；人類永遠看得到`, type: 'checks', options: roleOptions(), value: p?.roles || [], empty: '還沒有身分組，先在右側建立' },
     ],
     onSubmit: async (v) => {
@@ -1221,7 +1220,6 @@ function channelMenu(name) {
   const unread = Object.values(state.unread).some(Boolean);
   return [
     { icon: '💬', label: `開啟 #${name}`, run: () => loadChannel(name) },
-    { icon: '📍', label: '在辦公室找到這個房間', run: () => window.office?.focus(name, { zoom: true }) },
     { icon: '✓', label: '標為已讀', disabled: !state.unread[name], run: () => markRead([name]) },
     { icon: '✓', label: '全部頻道標為已讀', disabled: !unread, run: () => markRead(Object.keys(state.unread)) },
     { icon: '#', label: '複製頻道名稱', hint: `#${name}`, run: () => copy('#' + name) },
@@ -1247,13 +1245,11 @@ function projectMenu(name) {
   ];
   return [
     { icon: '💬', label: `開啟 #${name}`, run: () => loadChannel(name) },
-    p.office && { icon: '📍', label: '在辦公室找到這個房間', run: () => window.office?.focus(name, { zoom: true }) },
     { icon: '✓', label: '專案頻道全部標為已讀', run: () => markRead(state.channels.filter((c) => c.project === name).map((c) => c.name)) },
     '-',
     { icon: '⚙', label: '專案設定', run: () => editProject(name) },
     { icon: '＋', label: '新增頻道', run: () => editChannel(null, name) },
     { icon: '📝', label: '寫交接筆記', run: async () => { if (chan(state.channel)?.project !== name) await loadChannel(name); addNote(); } },
-    { icon: '🏢', label: p.office ? '收起辦公室裡的房間' : '在辦公室開一個房間', hint: p.office ? '頻道都還在' : '', run: () => api('POST', '/api/projects/office', { name, office: !p.office }).catch((err) => alert(err.message)) },
     '-',
     { icon: '📦', label: '封存專案', hint: '保留內容，清除派工員記憶', run: () => archiveProject(name, true) },
   ];
@@ -1296,25 +1292,27 @@ document.addEventListener('contextmenu', (e) => {
   const ch = t.closest('#channels [data-ch]');
   const sect = !ch && (t.closest('#channels .sect')?.querySelector('[data-editproj]') || t.closest('#channels [data-arcproj]'));
   const mem = t.closest('[data-profile]') || t.closest('#office [data-char]');
-  const room = t.closest('#office .broom[data-rid]');
+  const room = t.closest('#office [data-rid]');
   if (msg) { const m = state.messages.get(Number(msg.id.slice(1))); if (m) { title = `${m.author} · #${m.id}`; items = messageMenu(m, t.closest('[data-img]')); } }
   else if (ch) { title = '#' + ch.dataset.ch; items = channelMenu(ch.dataset.ch); }
   else if (sect) { const n = sect.dataset.editproj || sect.dataset.arcproj, p = proj(n); title = `📁 ${p?.title || n}${p?.archived ? '（已封存）' : ''}`; items = projectMenu(n); }
   else if (mem) { const n = mem.dataset.profile || mem.dataset.char; title = n; items = memberMenu(n); }
   else if (room) {
     const rid = room.dataset.rid;
-    if (rid === 'lobby') { title = '大廳 · #general'; items = channelMenu('general'); }
-    else if (rid.startsWith('p:')) { const n = rid.slice(2); title = `📁 ${proj(n)?.title || n}`; items = [...projectMenu(n), '-', { icon: '🗑', label: '刪除專案…', danger: true, run: () => editProject(n) }]; }
-    else if (rid === 'sched') { title = '排程室 · #排程'; items = [{ icon: '⏰', label: '排程設定', run: editSchedules }, '-', ...channelMenu('排程')]; }
-    else if (rid === 'hr') { title = '人事室'; items = [{ icon: '🤖', label: '派工員設定', run: editDispatch }]; }
-    else if (rid === 'arc') { title = '檔案室'; items = [{ icon: '📚', label: '看最近的交接筆記', run: () => window.office?.openRoom(rid) }]; }
-    else if (rid === 'dorm') { title = '宿舍'; items = [{ icon: '😴', label: '誰在休息', run: () => window.office?.openRoom(rid) }]; }
+    if (rid === 'lobby') { title = '大廳螢幕 · #general'; items = channelMenu('general'); }
+    else if (rid === 'sched') { title = '排程板 · #排程'; items = [{ icon: '⏰', label: '排程設定', run: editSchedules }, '-', ...(chan('排程') ? channelMenu('排程') : [])]; }
+    else if (rid === 'arc') { title = '書櫃'; items = [{ icon: '📚', label: '看最近的交接筆記', run: () => window.office?.openRoom(rid) }]; }
+    else if (rid === 'dorm') { title = '休息艙'; items = [{ icon: '😴', label: '誰在休息', run: () => window.office?.openRoom(rid) }]; }
+    else if (rid === 'boss' || rid.startsWith('desk:')) {
+      const n = window.office?.ownerOf(rid);
+      if (n) { title = n; items = memberMenu(n); }
+      else { title = '空的工位'; items = [{ icon: '✎', label: '調整座位', run: () => $('#hedit').click() }]; }
+    }
   } else if (t.closest('#office')) {
     title = '辦公室';
     items = [
       { icon: '⌂', label: '看全景', run: () => window.office?.fit() },
-      { icon: '✎', label: window.office?.editing ? '完成配置' : '調整配置', run: () => $('#hedit').click() },
-      { icon: '＋', label: '新增專案', run: () => editProject(null) },
+      { icon: '✎', label: window.office?.editing ? '完成座位調整' : '調整座位', run: () => $('#hedit').click() },
     ];
   }
   if (!items?.filter((x) => x && x !== '-').length) return;
@@ -1354,11 +1352,12 @@ $('#hchannels').onclick = () => drawer('side');
 const editLayout = () => $('#hedit').click();
 const HUD_MENUS = {
   office: () => ['🏢 辦公室', [
-    { icon: '⌂', label: '看整棟（全景）', run: () => window.office?.fit() },
-    { icon: '📍', label: '找到目前頻道的房間', hint: '#' + state.channel, run: () => window.office?.focus(state.channel, { zoom: true }) },
-    { icon: '📚', label: '檔案室：各專案的交接筆記', run: () => window.office?.openRoom('arc') },
+    { icon: '⌂', label: '看全景', run: () => window.office?.fit() },
+    { icon: '📍', label: '找到在目前頻道工作的人', hint: '#' + state.channel, run: () => window.office?.focus(state.channel, { zoom: true }) },
+    { icon: '📚', label: '書櫃：各專案的交接筆記', run: () => window.office?.openRoom('arc') },
+    { icon: '😴', label: '休息艙：誰在休息', run: () => window.office?.openRoom('dorm') },
     '-',
-    { icon: '✎', label: window.office?.editing ? '完成配置' : '調整房間配置', hint: '樓層、電梯、房屋風格', run: editLayout },
+    { icon: '✎', label: window.office?.editing ? '完成座位調整' : '調整座位', hint: '拖曳名牌換工位', run: editLayout },
   ]],
   team: () => ['👥 團隊', [
     { icon: '👥', label: '成員與身分組', run: () => openRight('people') },
@@ -1408,19 +1407,7 @@ $('#hedit').onclick = () => {
   window.office?.setEditing(v);
   if (v) { drawer(null); setChat(false); }
 };
-$('#haddfloor').onclick = () => window.office?.addFloor();
-$('#haddelev').onclick = () => window.office?.addElevator();
 $('#hreset').onclick = () => window.office?.reset();
-// house style: the art sets listed in office-art/sets.json; the pick is remembered in this window (office.useArt)
-(async () => {
-  const sel = $('#hart');
-  let sets = [];
-  try { sets = await (await fetch('/office-art/sets.json', { cache: 'no-cache' })).json(); } catch {}
-  if (!Array.isArray(sets) || !sets.length) { sel.remove(); return; }
-  sel.innerHTML = sets.map((x) => `<option value="${esc(x.dir || '')}">🏠 ${esc(x.label || x.dir || '正式')}</option>`).join('');
-  sel.value = new URLSearchParams(location.search).get('art') ?? store.get('hub.officeArt', '');
-  sel.onchange = () => window.office?.useArt(sel.value);
-})();
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#dlg').open) drawer(null); });
 // clicking a channel in the drawer opens it and closes the drawer
 $('#channels').addEventListener('click', (e) => { if (e.target.closest('[data-ch]')) drawer(null); });

@@ -98,22 +98,16 @@ function getBaseLayout() {
   const r = db.prepare("SELECT value FROM settings WHERE key='base_layout'").get();
   return r ? J(r.value, null) : null;
 }
+// The office (public/office.js): which desk is whose, each member's look, and the wanderers.
+const OFFICE_DESKS = 10;
 function cleanBaseLayout(b) {
-  const floors = Math.max(1, Math.min(20, Math.floor(Number(b?.floors)) || 1));
-  const rooms = {};
-  for (const [id, p] of Object.entries(b?.rooms || {})) {
-    if (typeof id !== 'string' || id.length > 120) continue;
-    const span = Math.max(2, Math.min(6, Math.floor(Number(p?.span)) || 4));
-    const col = Math.max(0, Math.min(12 - span, Math.floor(Number(p?.col)) || 0));
-    const f = Math.max(0, Math.min(floors - 1, Math.floor(Number(p?.f)) || 0));
-    rooms[id] = { f, col, span };
-    // furniture you placed yourself (2.5D art sets): kind, centre as a fraction of the room's width, row
-    if (Array.isArray(p?.items)) rooms[id].items = p.items.slice(0, 40)
-      .filter((it) => typeof it?.k === 'string' && /^[\w-]{1,30}$/.test(it.k))
-      .map((it) => ({ k: it.k, x: Math.max(0, Math.min(1, Number(it.x) || 0.5)), row: ['mid', 'back', 'wall', 'floor'].includes(it.row) ? it.row : 'back' }));
+  // desks: member name -> desk number (0 .. OFFICE_DESKS - 1), one member per desk
+  const desks = {}, taken = new Set();
+  for (const [n, v] of Object.entries(b?.desks && typeof b.desks === 'object' ? b.desks : {}).slice(0, 300)) {
+    const i = Math.floor(Number(v));
+    if (typeof n !== 'string' || !n || n.length > 60 || !(i >= 0 && i < OFFICE_DESKS) || taken.has(i)) continue;
+    taken.add(i); desks[n] = i;
   }
-  // elevator shafts: one column each, through every floor
-  const cols = [...new Set((Array.isArray(b?.elevators) ? b.elevators : []).map((e) => Math.floor(Number(e?.col))).filter((c) => c >= 0 && c < 12))].slice(0, 6);
   // which chibi each member looks like in the office (member name -> art set character key)
   const looks = {};
   for (const [n, k] of Object.entries(b?.looks && typeof b.looks === 'object' ? b.looks : {}).slice(0, 300))
@@ -122,7 +116,7 @@ function cleanBaseLayout(b) {
   const npcs = (Array.isArray(b?.npcs) ? b.npcs : []).slice(0, 10)
     .filter((n) => typeof n?.id === 'string' && /^[\w-]{1,20}$/.test(n.id) && typeof n.name === 'string' && n.name.trim())
     .map((n) => ({ id: n.id, name: n.name.trim().slice(0, 20), look: typeof n.look === 'string' && /^[\w.-]{1,40}$/.test(n.look) ? n.look : '' }));
-  const out = { floors, rooms, elevators: cols.map((col) => ({ col })), looks };
+  const out = { desks, looks };
   if (Array.isArray(b?.npcs)) out.npcs = npcs; // left out until a window first adds them, so an empty list stays empty
   return out;
 }

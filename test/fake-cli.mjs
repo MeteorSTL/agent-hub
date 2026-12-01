@@ -18,7 +18,14 @@ process.stdin.on('end', async () => {
     spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: ['ignore', 'inherit', 'inherit'] });
     setTimeout(() => {}, 120000);
   }
-  const limit = input.includes('SIMULATE_LIMIT');
+  // SIMULATE_LIMIT_ONCE: only the first run hits the limit (a later run still sees the word in the channel history)
+  let limit = input.includes('SIMULATE_LIMIT');
+  if (input.includes('SIMULATE_LIMIT_ONCE') && process.env.FAKE_HOME) {
+    const fs = await import('node:fs'); const path = await import('node:path');
+    const mark = path.join(process.env.FAKE_HOME, 'limit-once-' + (/頻道：#(\S+)/.exec(input)?.[1] || 'x'));
+    if (fs.existsSync(mark)) limit = false; else { fs.mkdirSync(process.env.FAKE_HOME, { recursive: true }); fs.writeFileSync(mark, '1'); }
+  }
+  const noSession = input.includes('SIMULATE_NO_SESSION'); // fails before a conversation exists
   if (input.includes('SIMULATE_BAD_MODEL')) { console.log(JSON.stringify({ type: 'result', is_error: true, result: "There's an issue with the selected model (opus-5.5). It may not exist or you may not have access to it.", session_id: after('--session-id') })); return; }
   const soon = input.includes('SIMULATE_LIMIT_SOON'); // limit that resets right away
   const notes = [...input.matchAll(/筆記#(\d+)/g)].map((m) => m[1]);
@@ -49,11 +56,11 @@ process.stdin.on('end', async () => {
   }
   if (agy) {
     const shown = input.includes('SHOW_AGY') ? `AGY:${after('--mode') || 'skip'}:${/mcp\(agent-hub/.test(after('--settings') || '') ? 'hubtools' : '-'}:${process.env.AGENT_NAME}:${process.env.HUB_WORKER}` : null;
-    console.log(JSON.stringify({ event: 'init', conversation_id: session, init: { tools: [] } }));
+    if (!(limit && noSession)) console.log(JSON.stringify({ event: 'init', conversation_id: session, init: { tools: [] } }));
     if (input.includes('COMPACT') && !input.includes('SHOW_COMPACT')) console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_type: 'checkpoint', state: 'DONE', usage: { input_tokens: 9999, output_tokens: 999 } } }));
     if (use) console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_type: 'agent_response', state: 'DONE', usage: { input_tokens: 5, cache_read_tokens: Number(use) * 10 - 10, output_tokens: 5 } } }));
     console.log(JSON.stringify({ event: 'result', result: limit
-      ? { conversation_id: session, status: 'ERROR', response: '', error: soon ? 'RESOURCE_EXHAUSTED: quota exceeded. Try again in 0 minutes.' : 'RESOURCE_EXHAUSTED: quota exceeded. Try again at 3:00 AM.' }
+      ? { conversation_id: noSession ? undefined : session, status: 'ERROR', response: '', error: soon ? 'RESOURCE_EXHAUSTED: quota exceeded. Try again in 0 minutes.' : 'RESOURCE_EXHAUSTED: quota exceeded. Try again at 3:00 AM.' }
       : { conversation_id: session, status: 'SUCCESS', response: shown ?? text } }));
     process.exitCode = limit ? 1 : 0;
     return;
@@ -75,7 +82,7 @@ process.stdin.on('end', async () => {
     // on --resume, a notification left from the last run (a background command) comes out first as an empty result
     if (input.includes('SIMULATE_LINGER')) console.log(JSON.stringify({ type: 'result', is_error: false, result: '', num_turns: 0, session_id: session }));
     console.log(JSON.stringify(limit
-      ? { type: 'result', is_error: true, result: soon ? 'Claude AI usage limit reached · try again in 0 minutes' : 'Claude AI usage limit reached · resets 3am', session_id: session }
+      ? { type: 'result', is_error: true, result: input.includes('SIMULATE_LIMIT_5H') ? "You've hit your 5-hour limit · resets 3am (Asia/Taipei)" : soon ? 'Claude AI usage limit reached · try again in 0 minutes' : 'Claude AI usage limit reached · resets 3am', session_id: session }
       : { type: 'result', is_error: false, result: text, session_id: session, modelUsage: { fake: { contextWindow: 1000 } } }));
     // Claude Code runs another turn by itself when a background command ends; that turn's result is not the answer
     if (input.includes('SIMULATE_LINGER')) console.log(JSON.stringify({ type: 'result', is_error: false, result: '[不回覆]', session_id: session }));

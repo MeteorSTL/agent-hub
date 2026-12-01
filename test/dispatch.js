@@ -112,6 +112,19 @@ const { parseReset } = await import('../lib/dispatcher.js');
 assert.equal(parseReset('try again at Nov 27th, 2026 2:38 AM.'), new Date(2026, 10, 27, 2, 38).getTime());
 assert.equal(parseReset('resets Dec 3 at 2pm', new Date(2026, 10, 26).getTime()), new Date(2026, 11, 3, 14, 0).getTime());
 assert.equal(parseReset('try again at 3:00 PM', new Date(2026, 10, 26, 10).getTime()), new Date(2026, 10, 26, 15, 0).getTime());
+// Claude's 5-hour limit names its time zone: read in that zone, whatever zone the hub runs in
+assert.equal(parseReset("You've hit your 5-hour limit · resets 6:30pm (UTC)", Date.UTC(2026, 11, 1, 9)), Date.UTC(2026, 11, 1, 18, 30));
+assert.equal(parseReset("You've hit your 5-hour limit · resets 6:30pm (Asia/Taipei)", Date.UTC(2026, 11, 1, 9)), Date.UTC(2026, 11, 1, 10, 30));
+assert.equal(parseReset('resets 1am (Asia/Taipei)', Date.UTC(2026, 11, 1, 9)), Date.UTC(2026, 11, 1, 17), 'the next 1am there');
+assert.equal(parseReset('resets Dec 3 at 2pm (UTC)', Date.UTC(2026, 10, 26)), Date.UTC(2026, 11, 3, 14));
+
+step('Claude 的「hit your 5-hour limit」也算額度用完，並排好自動繼續');
+const h5 = await rest('POST', '/api/messages', { channel: 'auto5', author: 'boss', content: '@claude 做大工程 SIMULATE_LIMIT_5H' });
+await sleep(3000);
+assert.match((await rest('GET', `/api/messages?channel=auto5&after=${h5.id}`)).find((m) => m.author === 'claude').content, /額度用完[\s\S]*自動繼續/);
+const claudeCont = (await rest('GET', '/api/agents').then((l) => l.find((a) => a.name === 'claude').continues)).find((c) => c.channel === 'auto5');
+assert.ok(claudeCont && claudeCont.at > Date.now() + 60_000, 'scheduled for the reset time');
+await rest('POST', '/api/dispatch/cancel', { name: 'claude', channel: 'auto5' });
 
 step('關閉自動繼續就不排程');
 await rest('POST', '/api/dispatch', { auto_continue: false });
@@ -192,6 +205,16 @@ assert.equal(await gemSay('@gem SHOW_AGY'), 'AGY:accept-edits:hubtools:gem:1', '
 const gl = await gemSay('@gem 大事 SIMULATE_LIMIT');
 assert.match(gl, /額度用完/, 'quota errors count as a usage limit');
 await rest('POST', '/api/dispatch/cancel', { name: 'gem', channel: 'gemch' });
+// a limit before any conversation exists still schedules a continue, which starts over on the same message
+await rest('POST', '/api/channels', { name: 'gemfresh', author: 'boss' });
+const gf = await rest('POST', '/api/messages', { channel: 'gemfresh', author: 'boss', content: '@gem 大事 SIMULATE_LIMIT_ONCE SIMULATE_NO_SESSION SIMULATE_LIMIT_SOON' });
+await sleep(5000);
+const gfMsgs = await rest('GET', `/api/messages?channel=gemfresh&after=${gf.id}`);
+assert.match(gfMsgs.find((m) => m.author === 'gem').content, /額度用完[\s\S]*自動繼續/, 'no conversation yet: still scheduled');
+const gfReply = gfMsgs.find((m) => m.author === 'gem' && m.kind !== 'system');
+assert.ok(gfReply, 'the continue ran');
+assert.match(gfReply.content, /自動繼續[\s\S]*fake reply from gem$/, 'started over');
+assert.equal(gfReply.reply_to, gf.id, 'answers the message it was stopped on');
 // memory: agy reports tokens per run; the worker's ctx_limit is the size of its memory
 await rest('POST', '/api/dispatch', { compact_pct: 70, clear_after: 2 });
 await rest('POST', '/api/projects', { name: 'gemproj', author: 'boss' });

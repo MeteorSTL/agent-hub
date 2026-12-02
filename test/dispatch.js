@@ -177,6 +177,22 @@ assert.equal(await ruleOf('rptproj'), 'RULES:report:-');
 assert.equal(await ruleOf('rptproj-成果'), 'RULES:report:here');
 assert.equal(await ruleOf('general'), 'RULES:-:-', 'no project: no report rule');
 
+step('專案設定「讓派工員自己掛提醒」：預設關；打開後指示裡有這條，叫它回工作頻道');
+const selfOf = async (channel) => {
+  const q = await rest('POST', '/api/messages', { channel, author: 'boss', content: '@codex SHOW_SELF_SCHEDULE' });
+  await sleep(3000);
+  return (await rest('GET', `/api/messages?channel=${encodeURIComponent(channel)}&after=${q.id}`)).find((m) => m.author === 'codex' && m.kind !== 'system')?.content;
+};
+assert.equal((await rest('GET', '/api/projects')).find((p) => p.name === 'rptproj').self_schedule, 0, 'off by default');
+assert.equal(await selfOf('rptproj'), 'SELF:-');
+await rest('POST', '/api/projects', { name: 'rptproj', self_schedule: true, author: 'boss' });
+assert.equal(await selfOf('rptproj'), 'SELF:rptproj', 'allowed, back in this channel');
+assert.equal(await selfOf('rptproj-成果'), 'SELF:rptproj', 'from the report channel: back in the work channel');
+await rest('POST', '/api/projects', { name: 'rptproj', title: '改名', author: 'boss' });
+assert.equal((await rest('GET', '/api/projects')).find((p) => p.name === 'rptproj').self_schedule, 1, 'saving without the field keeps it');
+await rest('POST', '/api/projects', { name: 'rptproj', self_schedule: false, author: 'boss' });
+assert.equal(await selfOf('rptproj'), 'SELF:-', 'turned off again');
+
 step('角色設定：每次叫派工員都帶上它的角色設定；清空就不帶');
 const personaOf = async () => {
   const q = await rest('POST', '/api/messages', { channel: 'persona', author: 'boss', content: '@codex SHOW_PERSONA' });

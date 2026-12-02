@@ -72,6 +72,7 @@ addColumn('projects', 'archived', 'INTEGER');
 const hadOffice = db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'office');
 addColumn('projects', 'office', 'INTEGER DEFAULT 0'); // 1 = the project has its own room in the office; else only channels
 if (!hadOffice) db.exec('UPDATE projects SET office=1'); // projects from before this choice keep the room they had
+addColumn('projects', 'self_schedule', 'INTEGER DEFAULT 0'); // 1 = its workers may set one-off reminders for themselves (create_schedule)
 let dispatcher = null; // created at the bottom, once every helper exists
 let scheduler = null;  // likewise (lib/scheduler.js)
 db.exec(`UPDATE agents SET base = name WHERE base IS NULL; UPDATE channels SET roles = '[]' WHERE roles IS NULL; UPDATE projects SET roles = '[]' WHERE roles IS NULL;`);
@@ -733,9 +734,10 @@ const routes = {
     // roles omitted (e.g. an older client) keeps what the project had
     const roles = b.roles !== undefined ? [...new Set((Array.isArray(b.roles) ? b.roles : []).map(normName).filter(Boolean))] : (existed?.roles || []);
     const office = b.office !== undefined ? (b.office ? 1 : 0) : (existed?.office ?? 0); // a new project gets a room only when asked
-    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, updated_at=excluded.updated_at`)
-      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, now(), now());
+    const selfSchedule = b.self_schedule !== undefined ? (b.self_schedule ? 1 : 0) : (existed?.self_schedule ?? 0); // off unless turned on
+    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, self_schedule, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, self_schedule=excluded.self_schedule, updated_at=excluded.updated_at`)
+      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, selfSchedule, now(), now());
     ensureChannel(name, normName(b.author) || 'system', name);
     db.prepare('UPDATE channels SET project=? WHERE name=?').run(name, name);
     if (!existed) {

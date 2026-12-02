@@ -209,7 +209,7 @@ const tools = [
     run: async (a) => { const t = await api('POST', '/api/tasks/update', { body: { ...a, by: me } }); return `任務 #${t.id} 現在是 ${t.status}，負責人 ${t.assignee || '(未指派)'}`; } },
   { name: 'list_schedules', description: '列出所有排程（定時叫派工員做事，或定時提醒某人）。', inputSchema: { type: 'object', properties: {} },
     run: async () => fmtSchedules(await api('GET', '/api/schedules')) },
-  { name: 'create_schedule', description: '建立排程：在固定時間到某個頻道 @ 派工員做一件事（例如每天早上搜尋某主題的新消息、每週整理資料夾），或不指定派工員、只是定時提醒某人。要盯某個網頁有沒有變化時，填 watch_url，由 Hub 自己讀網頁、有變化才叫人（比叫派工員每次去看省額度）。只有使用者明確要求時才建立。',
+  { name: 'create_schedule', description: '建立排程：在固定時間到某個頻道 @ 派工員做一件事（例如每天早上搜尋某主題的新消息、每週整理資料夾），或不指定派工員、只是定時提醒某人。要盯某個網頁有沒有變化時，填 watch_url，由 Hub 自己讀網頁、有變化才叫人（比叫派工員每次去看省額度）。只有使用者明確要求時才建立；例外是派工員的指示裡說這個專案允許你自己掛提醒時，可以建一次性（once）排程叫自己回來。',
     inputSchema: { type: 'object', required: ['name', 'prompt', 'kind'], properties: {
       name: { type: 'string', description: '排程名稱，例如「每日 BTC 新聞追蹤」' },
       prompt: { type: 'string', description: '到時候要它做什麼（給派工員的完整指示），或提醒的內容' },

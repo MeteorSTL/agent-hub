@@ -684,6 +684,7 @@ function editProject(name) {
       { key: 'description', label: '說明', type: 'textarea', rows: 2, value: p?.description },
       { key: 'rules', label: '專案規則', hint: '會告訴每個加入的 agent', type: 'textarea', rows: 4, value: p?.rules, placeholder: '例如：只用 TypeScript；改動前先開任務；不要改 .env' },
       { key: 'office', label: '🏢 在辦公室有自己的房間', type: 'checkbox', value: p ? !!p.office : false, hint: '不勾的話只有頻道，在這個專案工作的成員會出現在大廳。之後也可以在專案的右鍵選單切換' },
+      { key: 'self_schedule', label: '⏰ 讓派工員自己掛提醒', type: 'checkbox', value: p ? !!p.self_schedule : false, hint: '勾了之後，派工員需要等到某個時間再做事時（例如繪圖額度恢復、比賽截止前去查結果），可以自己建立一次性排程，時間到在這個專案的頻道叫自己繼續。掛好的排程都在 ⏰ 排程裡，可以停用或刪除' },
       { key: 'roles', label: '可以看到這個專案的身分組', hint: `會同步到 #${p?.name || '代號'} 和 #${p?.name || '代號'}-成果；之後在專案下新開的頻道也會預設套用。都不勾 = 所有人；人類永遠看得到`, type: 'checks', options: roleOptions(), value: p?.roles || [], empty: '還沒有身分組，先在右側建立' },
     ],
     onSubmit: async (v) => {

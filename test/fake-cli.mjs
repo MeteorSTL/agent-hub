@@ -33,12 +33,14 @@ process.stdin.on('end', async () => {
   const silent = input.includes('SIMULATE_SILENT') ? (input.includes('SIMULATE_SILENT_EMPTY') ? '' : '[不回覆]') : null; // nothing to say
   // SHOW_REPORT_RULE → answer which report-channel rules the prompt carried
   const rules = input.includes('SHOW_REPORT_RULE') ? `RULES:${input.includes('只用來報告成果') ? 'report' : '-'}:${input.includes('你現在是在成果頻道被叫來的') ? 'here' : '-'}` : null;
+  // SHOW_SELF_SCHEDULE → may it set its own reminders, and in which channel?
+  const selfSched = input.includes('SHOW_SELF_SCHEDULE') ? `SELF:${/這個專案允許你自己掛提醒[\s\S]*?channel 填「([^」]+)」/.exec(input)?.[1] || '-'}` : null;
   const persona = input.includes('SHOW_PERSONA') ? `PERSONA:${input.includes('PERSONA_MARK_42') ? 'yes' : 'no'}` : null; // was the worker's persona in the prompt?
   const allowed = input.includes('SHOW_ALLOWED') ? `ALLOWED:${after('--allowedTools') || '-'}:${input.includes('可以直接用 WebFetch 讀這些網站') ? 'told' : '-'}` : null; // which sites may it read?
   // SHOW_COMPACT → where the hub told the CLI to compact
   const compactArg = args.map((a, i) => (args[i - 1] === '-c' && a.startsWith('model_auto_compact_token_limit=') ? a.split('=')[1] : null)).find(Boolean);
   const compact = input.includes('SHOW_COMPACT') ? `COMPACT_AT:${(agy ? process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE : codex ? compactArg : process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE) || '-'}` : null;
-  const text = compact ?? allowed ?? persona ?? rules ?? silent ?? `fake reply from ${who}${resumed ? ` (resumed ${session})` : ''}${notes.length ? ` NOTES:${[...new Set(notes)].join(',')}` : ''}${pong}`;
+  const text = compact ?? allowed ?? selfSched ?? persona ?? rules ?? silent ?? `fake reply from ${who}${resumed ? ` (resumed ${session})` : ''}${notes.length ? ` NOTES:${[...new Set(notes)].join(',')}` : ''}${pong}`;
   // USE<n> → write a transcript (same format as the real CLIs) saying n% of a 1000-token window is used;
   // COMPACT → also record an auto-compaction. Goes under FAKE_HOME, which the test hub reads instead of ~.
   const use = [...input.matchAll(/USE(\d+)/g)].at(-1)?.[1];

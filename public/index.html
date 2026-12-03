@@ -35,6 +35,10 @@
   .sect .fold:hover { color: var(--text); }
   .sect .chev { display: inline-block; margin-left: 4px; font-size: 11px; transition: transform .15s; }
   .sect.folded .chev { transform: rotate(-90deg); }
+  .sect.cat { color: var(--text); font-size: 13px; letter-spacing: 0; text-transform: none; }
+  .sect.cat .n { margin-left: 6px; font-weight: 400; color: var(--faint); font-size: 11px; }
+  .catbody { margin-left: 6px; padding-left: 4px; border-left: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
+  .catbody .sect { padding-top: 10px; }
   .sub { padding: 8px 8px 2px 12px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: context-menu; }
   .ch.arch { opacity: .65; }
   .ch { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 4px; color: var(--muted); cursor: pointer; }
@@ -439,7 +443,7 @@ function openForm({ title, fields, okText = '儲存', deletable = false, deleteT
     else if (f.type === 'color') input = `<input type="color" id="${id}" value="${esc(f.value || '#5865f2')}">`;
     else if (f.type === 'select') input = `<select id="${id}">${f.options.map((o) => `<option value="${esc(o.value)}" ${o.value === (f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
     else if (f.type === 'checks') input = `<div class="checks" id="${id}">${f.options.length ? f.options.map((o) => `<label><input type="checkbox" value="${esc(o.value)}" ${(f.value || []).includes(o.value) ? 'checked' : ''}>${o.color ? `<i style="width:10px;height:10px;border-radius:50%;background:${o.color}"></i>` : ''}${esc(o.label)}</label>`).join('') : `<span style="color:var(--faint)">${esc(f.empty || '(沒有選項)')}</span>`}</div>`;
-    else input = `<input id="${id}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" ${f.readonly ? 'readonly style="opacity:.6"' : ''}>`;
+    else input = `<input id="${id}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" ${f.readonly ? 'readonly style="opacity:.6"' : ''}${f.list ? ` list="${id}_dl" autocomplete="off"` : ''}>${f.list ? `<datalist id="${id}_dl">${f.list.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}`;
     return `<label class="f">${esc(f.label)}${f.hint ? ` <small>${esc(f.hint)}</small>` : ''}${input}</label>`;
   }).join('') + `<div class="err" id="dlgerr"></div><div class="btns">${deletable ? `<button type="button" class="del" id="dlgdel">${esc(deleteText)}</button>` : ''}<button type="button" class="cancel" id="dlgcancel">取消</button><button class="ok" value="ok">${esc(okText)}</button></div>`;
   const d = $('#dlg');
@@ -485,12 +489,25 @@ function chItem(c) {
   const icon = c.roles.length ? '🔒' : '#';
   return `<div class="ch ${c.name === state.channel ? 'active' : ''} ${n ? 'unread' : ''}${c.archived ? ' arch' : ''}" data-ch="${esc(c.name)}" title="${c.roles.length ? '限身分組：' + esc(c.roles.join('、')) : ''}"><span class="hash">${icon}</span>${esc(c.name)}${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</div>`;
 }
+// 大項目 (category): projects sharing one are listed together under a foldable 🗂 header, where the first of them stands
+const categories = () => [...new Set(state.projects.filter((p) => !p.archived && p.category).map((p) => p.category))];
 function renderChannels() {
   let html = '';
-  for (const p of state.projects.filter((x) => !x.archived)) {
-    const chs = state.channels.filter((c) => c.project === p.name && !c.archived);
-    html += sectHtml('p:' + p.name, `📁 ${esc(p.title || p.name)}`, p.folders.join('\n'),
-      `<button class="iconbtn" data-editproj="${esc(p.name)}" title="專案設定">⚙</button><button class="iconbtn" data-addch="${esc(p.name)}" title="新增頻道">＋</button>`, chs);
+  const live = state.projects.filter((x) => !x.archived);
+  const projChs = (p) => state.channels.filter((c) => c.project === p.name && !c.archived);
+  const projSect = (p) => sectHtml('p:' + p.name, `📁 ${esc(p.title || p.name)}`, p.folders.join('\n'),
+    `<button class="iconbtn" data-editproj="${esc(p.name)}" title="專案設定">⚙</button><button class="iconbtn" data-addch="${esc(p.name)}" title="新增頻道">＋</button>`, projChs(p));
+  const cats = new Set();
+  for (const p of live) {
+    if (!p.category) { html += projSect(p); continue; }
+    if (cats.has(p.category)) continue;
+    cats.add(p.category);
+    const members = live.filter((x) => x.category === p.category);
+    const key = 'c:' + p.category, folded = isFolded(key);
+    html += `<div class="sect cat${folded ? ' folded' : ''}" data-cat="${esc(p.category)}"><span class="label fold" data-fold="${esc(key)}" title="大項目：${members.map((m) => esc(m.title || m.name)).join('、')}（右鍵：改名、加入專案）">🗂 ${esc(p.category)}<span class="n">${members.length}</span><span class="chev">⌄</span></span></div>`;
+    // folded: like a folded project, still show the open channel and unread ones
+    html += folded ? members.flatMap(projChs).filter((c) => c.name === state.channel || state.unread[c.name]).map(chItem).join('')
+      : `<div class="catbody">${members.map(projSect).join('')}</div>`;
   }
   const loose = state.channels.filter((c) => (!c.project || !proj(c.project)) && !c.archived);
   html += sectHtml('loose', '頻道', '', `<button class="iconbtn" data-addch="" title="新增頻道">＋</button>`, loose);
@@ -681,6 +698,7 @@ function editProject(name) {
       { key: 'name', label: '專案代號', hint: p ? '英數字，也是專案頻道的名稱' : '英數字。會建立兩個頻道：#代號（主要工作）和 #代號-成果（階段完成時報告成果）', value: p?.name, readonly: !!p, placeholder: '例如 my-app' },
       { key: 'title', label: '顯示名稱', value: p?.title, placeholder: '例如 我的 App' },
       { key: 'folders', label: '允許修改的資料夾', hint: '一行一個；agent 會依工作資料夾自動加入專案', type: 'textarea', value: p?.folders.join('\n'), placeholder: 'D:\\Projects\\my-app' },
+      { key: 'category', label: '🗂 大項目', hint: '同性質的專案填同一個名稱，側欄會把它們收在一起；留空 = 不歸類', value: p?.category, list: categories(), placeholder: '例如 賞金比賽' },
       { key: 'description', label: '說明', type: 'textarea', rows: 2, value: p?.description },
       { key: 'rules', label: '專案規則', hint: '會告訴每個加入的 agent', type: 'textarea', rows: 4, value: p?.rules, placeholder: '例如：只用 TypeScript；改動前先開任務；不要改 .env' },
       { key: 'office', label: '🏢 在辦公室有自己的房間', type: 'checkbox', value: p ? !!p.office : false, hint: '不勾的話只有頻道，在這個專案工作的成員會出現在大廳。之後也可以在專案的右鍵選單切換' },
@@ -1254,9 +1272,39 @@ function projectMenu(name) {
     { icon: '⚙', label: '專案設定', run: () => editProject(name) },
     { icon: '＋', label: '新增頻道', run: () => editChannel(null, name) },
     { icon: '📝', label: '寫交接筆記', run: async () => { if (chan(state.channel)?.project !== name) await loadChannel(name); addNote(); } },
+    { icon: '🗂', label: p.category ? '移到別的大項目…' : '放進大項目…', hint: p.category || '', run: () => moveToCategory(name) },
     { icon: '🏢', label: p.office ? '收起辦公室裡的房間' : '在辦公室開一個房間', hint: p.office ? '頻道都還在' : '', run: () => api('POST', '/api/projects/office', { name, office: !p.office }).catch((err) => alert(err.message)) },
     '-',
     { icon: '📦', label: '封存專案', hint: '保留內容，清除派工員記憶', run: () => archiveProject(name, true) },
+  ];
+}
+function moveToCategory(name) {
+  const p = proj(name);
+  openForm({
+    title: `📁 ${p.title || p.name}：放進大項目`,
+    fields: [{ key: 'category', label: '大項目名稱', hint: '選現有的或打一個新名稱；留空 = 不歸類', value: p.category, list: categories(), placeholder: '例如 賞金比賽' }],
+    onSubmit: (v) => api('POST', '/api/projects/category', { name, category: v.category }),
+  });
+}
+function categoryMenu(cat) {
+  const others = state.projects.filter((p) => !p.archived && p.category !== cat);
+  return [
+    { icon: '✎', label: '重新命名', run: () => openForm({
+      title: `重新命名大項目「${cat}」`,
+      fields: [{ key: 'to', label: '新名稱', value: cat }],
+      onSubmit: async (v) => {
+        if (!v.to.trim()) throw new Error('名稱不能空白；要把專案拿出來，請用「解散大項目」');
+        await api('POST', '/api/projects/category', { from: cat, to: v.to });
+        fold['c:' + v.to.trim()] = isFolded('c:' + cat); store.set('hub.fold', JSON.stringify(fold));
+      },
+    }) },
+    others.length && { icon: '＋', label: '把其他專案放進來…', run: () => openForm({
+      title: `放進大項目「${cat}」`,
+      fields: [{ key: 'names', label: '要放進來的專案', type: 'checks', options: others.map((p) => ({ value: p.name, label: `${p.title || p.name}${p.category ? `（現在在 ${p.category}）` : ''}` })), value: [] }],
+      onSubmit: async (v) => { for (const n of v.names) await api('POST', '/api/projects/category', { name: n, category: cat }); },
+    }) },
+    '-',
+    { icon: '📤', label: '解散大項目', hint: '專案和頻道都還在', run: () => { if (confirm(`解散大項目「${cat}」？\n裡面的專案會回到側欄的一般位置，專案和頻道都不會刪除。`)) api('POST', '/api/projects/category', { from: cat, to: '' }).catch((err) => alert(err.message)); } },
   ];
 }
 function messageMenu(m, img) {
@@ -1298,7 +1346,9 @@ document.addEventListener('contextmenu', (e) => {
   const sect = !ch && (t.closest('#channels .sect')?.querySelector('[data-editproj]') || t.closest('#channels [data-arcproj]'));
   const mem = t.closest('[data-profile]') || t.closest('#office [data-char]');
   const room = t.closest('#office .broom[data-rid]');
-  if (msg) { const m = state.messages.get(Number(msg.id.slice(1))); if (m) { title = `${m.author} · #${m.id}`; items = messageMenu(m, t.closest('[data-img]')); } }
+  const cat = !ch && t.closest('#channels .sect[data-cat]');
+  if (cat) { title = '🗂 ' + cat.dataset.cat; items = categoryMenu(cat.dataset.cat); }
+  else if (msg) { const m = state.messages.get(Number(msg.id.slice(1))); if (m) { title = `${m.author} · #${m.id}`; items = messageMenu(m, t.closest('[data-img]')); } }
   else if (ch) { title = '#' + ch.dataset.ch; items = channelMenu(ch.dataset.ch); }
   else if (sect) { const n = sect.dataset.editproj || sect.dataset.arcproj, p = proj(n); title = `📁 ${p?.title || n}${p?.archived ? '（已封存）' : ''}`; items = projectMenu(n); }
   else if (mem) { const n = mem.dataset.profile || mem.dataset.char; title = n; items = memberMenu(n); }

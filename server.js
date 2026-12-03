@@ -72,6 +72,7 @@ addColumn('projects', 'archived', 'INTEGER');
 const hadOffice = db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'office');
 addColumn('projects', 'office', 'INTEGER DEFAULT 0'); // 1 = the project has its own room in the office; else only channels
 if (!hadOffice) db.exec('UPDATE projects SET office=1'); // projects from before this choice keep the room they had
+addColumn('projects', 'category', "TEXT DEFAULT ''"); // 大項目: projects with the same category sit together in the sidebar ('' = none)
 addColumn('projects', 'self_schedule', 'INTEGER DEFAULT 0'); // 1 = its workers may set one-off reminders for themselves (create_schedule)
 let dispatcher = null; // created at the bottom, once every helper exists
 let scheduler = null;  // likewise (lib/scheduler.js)
@@ -301,6 +302,7 @@ const reportChannelOf = (project) => {
 };
 
 // ---------- projects ----------
+const cleanCategory = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 30);
 function getProject(name) {
   const p = db.prepare('SELECT * FROM projects WHERE name=?').get(name);
   return p && { ...p, folders: J(p.folders), roles: J(p.roles) };
@@ -735,9 +737,10 @@ const routes = {
     const roles = b.roles !== undefined ? [...new Set((Array.isArray(b.roles) ? b.roles : []).map(normName).filter(Boolean))] : (existed?.roles || []);
     const office = b.office !== undefined ? (b.office ? 1 : 0) : (existed?.office ?? 0); // a new project gets a room only when asked
     const selfSchedule = b.self_schedule !== undefined ? (b.self_schedule ? 1 : 0) : (existed?.self_schedule ?? 0); // off unless turned on
-    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, self_schedule, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, self_schedule=excluded.self_schedule, updated_at=excluded.updated_at`)
-      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, selfSchedule, now(), now());
+    const category = b.category !== undefined ? cleanCategory(b.category) : (existed?.category ?? '');
+    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, self_schedule, category, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, self_schedule=excluded.self_schedule, category=excluded.category, updated_at=excluded.updated_at`)
+      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, selfSchedule, category, now(), now());
     ensureChannel(name, normName(b.author) || 'system', name);
     db.prepare('UPDATE channels SET project=? WHERE name=?').run(name, name);
     if (!existed) {
@@ -752,6 +755,21 @@ const routes = {
     broadcast('projects', projectsList()); broadcast('channels', channelsList());
     systemPost(name, normName(b.author) || 'system', existed ? `⚙️ 專案設定已更新` : `📁 專案 **${b.title || name}** 建立了${folders.length ? `\n資料夾：${folders.join('、')}` : ''}\n階段完成時到 #${reportName(name)} 報告成果。`);
     return getProject(name);
+  },
+  // 大項目: { name, category } moves one project; { from, to } renames a category (to '' takes its projects out of it)
+  'POST /api/projects/category': async (req) => {
+    const b = await readBody(req);
+    if (b.from !== undefined) {
+      const from = cleanCategory(b.from);
+      if (!from) throw httpError(400, '請指定要改的大項目');
+      db.prepare('UPDATE projects SET category=? WHERE category=?').run(cleanCategory(b.to), from);
+    } else {
+      const name = normName(b.name);
+      if (!getProject(name)) throw httpError(404, `找不到專案 ${name}`);
+      db.prepare('UPDATE projects SET category=? WHERE name=?').run(cleanCategory(b.category), name);
+    }
+    broadcast('projects', projectsList());
+    return projectsList();
   },
   'POST /api/projects/office': async (req) => { // { name, office: true|false } — whether it has a room in the office
     const b = await readBody(req);

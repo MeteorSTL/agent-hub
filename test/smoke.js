@@ -214,6 +214,23 @@ await assert.rejects(c1.call('join_project', { name: 'shelf' }), /已封存/);
 assert.equal((await rest('POST', '/api/sessions/preview', { cwds: ['D:/tmp/shelf/src'] })).project, null, 'no auto-join by folder');
 await rest('POST', '/api/projects/delete', { name: 'shelf' });
 
+step('大項目：同性質的專案收在一起；設定裡改、單獨移動、改名、解散');
+const catOf = async (n) => (await rest('GET', '/api/projects')).find((p) => p.name === n).category;
+await rest('POST', '/api/projects', { name: 'bounty1', category: '  賞金   比賽 ', author: 'tata' });
+await rest('POST', '/api/projects', { name: 'bounty2', author: 'tata' });
+assert.equal(await catOf('bounty1'), '賞金 比賽', 'spaces tidied');
+assert.equal(await catOf('bounty2'), '', 'none by default');
+await rest('POST', '/api/projects/category', { name: 'bounty2', category: '賞金 比賽' });
+assert.equal(await catOf('bounty2'), '賞金 比賽');
+await rest('POST', '/api/projects', { name: 'bounty2', title: '第二場', author: 'tata' });
+assert.equal(await catOf('bounty2'), '賞金 比賽', 'saving settings without the field keeps it');
+await rest('POST', '/api/projects/category', { from: '賞金 比賽', to: '賞金' });
+assert.deepEqual([await catOf('bounty1'), await catOf('bounty2')], ['賞金', '賞金'], 'renamed for every project in it');
+await rest('POST', '/api/projects/category', { from: '賞金', to: '' });
+assert.deepEqual([await catOf('bounty1'), await catOf('bounty2')], ['', ''], 'dissolved; the projects stay');
+await assert.rejects(rest('POST', '/api/projects/category', { name: 'nosuch', category: 'x' }), /找不到專案/);
+for (const n of ['bounty1', 'bounty2']) await rest('POST', '/api/projects/delete', { name: n });
+
 step('從成員列表移出');
 const waiting = c4.call('wait_for_mentions', { timeout: 30 });
 await new Promise((r) => setTimeout(r, 300));

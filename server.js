@@ -72,6 +72,8 @@ addColumn('projects', 'archived', 'INTEGER');
 const hadOffice = db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'office');
 addColumn('projects', 'office', 'INTEGER DEFAULT 0'); // 1 = the project has its own room in the office; else only channels
 if (!hadOffice) db.exec('UPDATE projects SET office=1'); // projects from before this choice keep the room they had
+addColumn('projects', 'category', "TEXT DEFAULT ''"); // 大項目: projects with the same category sit together in the sidebar ('' = none)
+addColumn('projects', 'self_schedule', 'INTEGER DEFAULT 0'); // 1 = its workers may set one-off reminders for themselves (create_schedule)
 let dispatcher = null; // created at the bottom, once every helper exists
 let scheduler = null;  // likewise (lib/scheduler.js)
 db.exec(`UPDATE agents SET base = name WHERE base IS NULL; UPDATE channels SET roles = '[]' WHERE roles IS NULL; UPDATE projects SET roles = '[]' WHERE roles IS NULL;`);
@@ -242,8 +244,26 @@ function deleteChannel(name) {
   }
   db.prepare('DELETE FROM messages WHERE channel=?').run(name);
   db.prepare('DELETE FROM channels WHERE name=?').run(name);
+  db.prepare('DELETE FROM tasks WHERE channel=?').run(name);
   dispatcher?.forgetChannel(name); // workers' memory of it, queued jobs, pending auto-continues
   for (const w of [...waiters]) if (w.channel === name) w.resolve();
+  // its schedules go too: left behind, they would come back to life in a new channel with the same name
+  const gone = db.prepare('SELECT name FROM schedules WHERE channel=?').all(name);
+  if (gone.length) {
+    db.prepare('DELETE FROM schedules WHERE channel=?').run(name);
+    systemPost(SCHEDULE_CHANNEL, 'system', `🗑 #${name} 刪除了，在那裡執行的排程也一起刪除：${gone.map((g) => `「${g.name}」`).join('、')}`);
+    if (scheduler) broadcast('schedules', scheduler.list());
+  }
+}
+// A deleted project's office room (its spot and furniture) is dropped, so a new project with the same name starts empty.
+function dropProjectRooms(names) {
+  const layout = getBaseLayout();
+  if (!layout?.rooms) return;
+  const keys = names.map((n) => 'p:' + n).filter((k) => k in layout.rooms);
+  if (!keys.length) return;
+  for (const k of keys) delete layout.rooms[k];
+  db.prepare("UPDATE settings SET value=? WHERE key='base_layout'").run(JSON.stringify(layout));
+  broadcast('base_layout', layout);
 }
 const PROTECTED_CHANNELS = new Set(['general', SCHEDULE_CHANNEL]);
 // Archiving keeps a channel's messages (read-only) and stops everything that would carry on there:
@@ -278,6 +298,7 @@ const reportChannelOf = (project) => {
 };
 
 // ---------- projects ----------
+const cleanCategory = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 30);
 function getProject(name) {
   const p = db.prepare('SELECT * FROM projects WHERE name=?').get(name);
   return p && { ...p, folders: J(p.folders), roles: J(p.roles) };
@@ -731,9 +752,11 @@ const routes = {
     // roles omitted (e.g. an older client) keeps what the project had
     const roles = b.roles !== undefined ? [...new Set((Array.isArray(b.roles) ? b.roles : []).map(normName).filter(Boolean))] : (existed?.roles || []);
     const office = b.office !== undefined ? (b.office ? 1 : 0) : (existed?.office ?? 0); // a new project gets a room only when asked
-    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, updated_at=excluded.updated_at`)
-      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, now(), now());
+    const selfSchedule = b.self_schedule !== undefined ? (b.self_schedule ? 1 : 0) : (existed?.self_schedule ?? 0); // off unless turned on
+    const category = b.category !== undefined ? cleanCategory(b.category) : (existed?.category ?? '');
+    db.prepare(`INSERT INTO projects (name, title, folders, description, rules, roles, office, self_schedule, category, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET title=excluded.title, folders=excluded.folders, description=excluded.description, rules=excluded.rules, roles=excluded.roles, office=excluded.office, self_schedule=excluded.self_schedule, category=excluded.category, updated_at=excluded.updated_at`)
+      .run(name, String(b.title || ''), JSON.stringify(folders), String(b.description || ''), String(b.rules || ''), JSON.stringify(roles), office, selfSchedule, category, now(), now());
     ensureChannel(name, normName(b.author) || 'system', name);
     db.prepare('UPDATE channels SET project=? WHERE name=?').run(name, name);
     if (!existed) {
@@ -748,6 +771,21 @@ const routes = {
     broadcast('projects', projectsList()); broadcast('channels', channelsList());
     systemPost(name, normName(b.author) || 'system', existed ? `⚙️ 專案設定已更新` : `📁 專案 **${b.title || name}** 建立了${folders.length ? `\n資料夾：${folders.join('、')}` : ''}\n階段完成時到 #${reportName(name)} 報告成果。`);
     return getProject(name);
+  },
+  // 大項目: { name, category } moves one project; { from, to } renames a category (to '' takes its projects out of it)
+  'POST /api/projects/category': async (req) => {
+    const b = await readBody(req);
+    if (b.from !== undefined) {
+      const from = cleanCategory(b.from);
+      if (!from) throw httpError(400, '請指定要改的大項目');
+      db.prepare('UPDATE projects SET category=? WHERE category=?').run(cleanCategory(b.to), from);
+    } else {
+      const name = normName(b.name);
+      if (!getProject(name)) throw httpError(404, `找不到專案 ${name}`);
+      db.prepare('UPDATE projects SET category=? WHERE name=?').run(cleanCategory(b.category), name);
+    }
+    broadcast('projects', projectsList());
+    return projectsList();
   },
   'POST /api/projects/office': async (req) => { // { name, office: true|false } — whether it has a room in the office
     const b = await readBody(req);
@@ -785,6 +823,7 @@ const routes = {
     db.prepare('DELETE FROM notes WHERE project=?').run(name);
     db.prepare('DELETE FROM tasks WHERE project=?').run(name);
     db.prepare('UPDATE agents SET project=NULL WHERE project=?').run(name);
+    dropProjectRooms([name]);
     broadcast('projects', projectsList()); broadcast('channels', channelsList());
     return { ok: true };
   },
@@ -969,4 +1008,8 @@ dispatcher = createDispatcher({
   roleNames: () => allRoles().map((r) => r.name),
 });
 scheduler = createScheduler({ db, getChannel, postMessage, systemPost, broadcast, normName, SCHEDULE_CHANNEL });
+{ // rooms left from projects deleted before rooms were cleaned up with them
+  const known = new Set(projectsList().map((p) => p.name));
+  dropProjectRooms(Object.keys(getBaseLayout()?.rooms || {}).filter((k) => k.startsWith('p:') && !known.has(k.slice(2))).map((k) => k.slice(2)));
+}
 server.listen(PORT, HOST, () => console.log(`Agent Hub running at http://${HOST}:${PORT}`));

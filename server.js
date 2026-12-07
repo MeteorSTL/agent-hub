@@ -210,9 +210,11 @@ function getChannel(name) {
   const c = db.prepare('SELECT * FROM channels WHERE name=?').get(name);
   return c && { ...c, roles: J(c.roles) };
 }
+// Each channel also carries its newest message (author, start of the text, time) for the web page's conversation list.
 function channelsList() {
-  return db.prepare('SELECT c.*, (SELECT MAX(id) FROM messages m WHERE m.channel=c.name) AS last_id FROM channels c ORDER BY c.created_at')
-    .all().map((c) => ({ ...c, roles: J(c.roles) }));
+  return db.prepare(`SELECT c.*, lm.id AS last_id, lm.author AS last_author, substr(lm.content, 1, 160) AS last_text, lm.images AS last_images, lm.created_at AS last_at
+    FROM channels c LEFT JOIN messages lm ON lm.id = (SELECT MAX(id) FROM messages m WHERE m.channel = c.name) ORDER BY c.created_at`)
+    .all().map(({ last_images, ...c }) => ({ ...c, roles: J(c.roles), last_text: c.last_text || (J(last_images)?.length ? '[圖片]' : c.last_text) }));
 }
 // Humans see everything; agents need one of the channel's roles when the channel is restricted.
 function canView(agent, ch, myRoles) {
@@ -487,6 +489,26 @@ const routes = {
     else if (before) rows = db.prepare('SELECT * FROM messages WHERE channel=? AND id<? ORDER BY id DESC LIMIT ?').all(ch, before, limit).reverse();
     else rows = db.prepare('SELECT * FROM messages WHERE channel=? ORDER BY id DESC LIMIT ?').all(ch, limit).reverse();
     return rows.map(rowToMsg);
+  },
+  // Messages across every channel, newest first (the web page's search, its "@me" list and its activity list).
+  // q: words that must all be in the text · channel · author · mention: messages that reach this member (@name, its
+  // @base, its roles, @all) · others: leave out this member's own messages · before: only older than this id
+  'GET /api/search': (req, q) => {
+    const like = (s) => String(s).replace(/[\\%_]/g, (c) => '\\' + c);
+    const where = [], args = [];
+    for (const w of String(q.get('q') || '').trim().slice(0, 100).split(/\s+/).filter(Boolean).slice(0, 5)) { where.push("content LIKE ? ESCAPE '\\'"); args.push(`%${like(w)}%`); }
+    if (q.get('channel')) { where.push('channel=?'); args.push(normName(q.get('channel'))); }
+    if (q.get('author')) { where.push('author=?'); args.push(normName(q.get('author'))); }
+    if (q.get('others')) { where.push('author!=?'); args.push(normName(q.get('others'))); }
+    if (q.get('mention')) {
+      const name = normName(q.get('mention')), a = getAgent(name);
+      const keys = [...new Set([name, a?.base || name, ...rolesOf(name), ...BROADCAST])];
+      where.push(`author!=? AND (${keys.map(() => "mentions LIKE ? ESCAPE '\\'").join(' OR ')})`);
+      args.push(name, ...keys.map((k) => `%,${like(k)},%`));
+    }
+    if (Number(q.get('before'))) { where.push('id<?'); args.push(Number(q.get('before'))); }
+    const limit = Math.max(1, Math.min(Number(q.get('limit') || 30), 100));
+    return db.prepare(`SELECT * FROM messages ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`).all(...args, limit).map(rowToMsg);
   },
   'POST /api/messages': async (req) => {
     const b = await readBody(req, Math.ceil(MAX_IMAGE_BYTES * 4 / 3 + 1000) * MAX_IMAGES + 100_000);
@@ -836,9 +858,20 @@ const routes = {
     const status = b.status ?? task.status;
     if (!TASK_STATUS.includes(status)) throw httpError(400, `status must be one of ${TASK_STATUS.join(', ')}`);
     const assignee = b.assignee !== undefined ? (b.assignee ? normName(String(b.assignee).replace(/^@/, '')) : null) : task.assignee;
-    db.prepare('UPDATE tasks SET status=?, assignee=?, updated_at=? WHERE id=?').run(status, assignee, now(), task.id);
+    // the web page can also rename a task, rewrite its description and move it to another project
+    const title = b.title !== undefined && String(b.title).trim() ? String(b.title).trim() : task.title;
+    const description = b.description !== undefined ? String(b.description) : task.description;
+    let project = task.project;
+    if (b.project !== undefined) {
+      project = b.project ? normName(b.project) : null;
+      if (project && !getProject(project)) throw httpError(404, `找不到專案 ${project}`);
+    }
+    db.prepare('UPDATE tasks SET status=?, assignee=?, title=?, description=?, project=?, updated_at=? WHERE id=?').run(status, assignee, title, description, project, now(), task.id);
     const updated = db.prepare('SELECT * FROM tasks WHERE id=?').get(task.id);
     const changes = [];
+    if (title !== task.title) changes.push(`標題改成「${title}」`);
+    if (description !== task.description) changes.push('說明已更新');
+    if (project !== task.project) changes.push(`專案 → ${project ? '📁' + (getProject(project)?.title || project) : '（無）'}`);
     if (status !== task.status) changes.push(`狀態 ${task.status} → **${status}**`);
     if (assignee !== task.assignee) changes.push(`負責人 → ${assignee ? '@' + assignee : '（無）'}`);
     const notify = task.created_by && task.created_by !== by ? ` @${task.created_by}` : '';

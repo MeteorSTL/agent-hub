@@ -2,6 +2,28 @@
 
 辦公室（`public/office.js`）的每一格畫面都可以換成圖片。沒有圖片、或圖片讀不到的格子會自動用原本的 CSS 樣板，所以素材可以一件一件換，不用一次做完。
 
+> 現在的辦公室是一整層的等角（2:1）開放式樓層。它只用 art.json 的 `chars`（小人）；布景、地板、家具的畫放在 `scene/scene.json`（見下面「手繪布景」）。
+> 再下面 `rooms`、`furniture`、`elevator`、`partition`、`building`、`box` 那幾節是舊版大樓（一層層房間加電梯）的規格，現在沒有用到。
+
+## 手繪布景（scene/scene.json）
+
+有 `public/office-art/scene/scene.json` 時，辦公室會用這些畫；沒有的部分照舊由程式畫，所以可以一組一組補上。
+
+- **外面**：`day`（白天）、`night`（夜晚，可省略）是一整張 16:9 的畫，蓋住世界座標 `box` 這一塊（預設 `[-640, -291, 3584, 2016]`，x、y、寬、高，world px），放在整棟建築下面；建築、地板、牆和人都由程式疊在上面。畫的四邊會淡出成 `edge.day`／`edge.night` 的顏色（辦公室的底色）。沒有夜晚的畫時，晚上用白天的畫調暗，再加上路燈的光（燈頭和地上的光圈）；有夜晚的畫時，地上的光圈畫在畫裡，程式只加燈頭的光暈。
+- **地板和牆**：`floors.<區域>` 是可以無縫重複的材質，`{ "src": …, "span": 一張圖蓋幾格 }`。區域：`work`（整層樓的底）、`lounge` 茶水休息區、`lobby` 大廳、`pods` 休息艙、`boss` 人類的辦公室、`wall`（兩面後牆）。
+- **家具**：`furniture.<組名>` 是一組家具（例如一張工位：兩片隔板、椅子、桌子、螢幕）畫成一張圖後，按每一件的位置切成的圖層：`[{ "gi": 第幾件, "src": …, "at": [x, y], "size": [寬, 高] }]`。`at` 是圖層左上角離這組家具「錨點」（`office.js` 裡 `group()` 的位置）在地板上那一點有多遠（world px）。每一層跟著它那一件家具排前後，所以人還是能走到桌子後面、坐在椅子上。點擊範圍仍然是程式的方塊。組名和每組有哪幾件，看 `office.groupsInfo()`。
+- 路徑相對於 `office-art/`。
+- 右鍵點辦公室空白處的「🎨 手繪布景」可以關掉（只影響這個視窗），改回程式畫的方塊；主控台的 `office.reloadArt()` 會重新讀 scene.json 和所有圖。
+
+**怎麼做出來的**（工具都在 `art-src/scene/`，不在儲存庫裡）：
+
+1. `node art-src/scene/groups.mjs`：每組家具用程式的方塊單獨畫在洋紅色底上（`groups/<組名>-blockout.png`，1024×1024；方塊容易被畫錯的家具畫得像一點：圓桌、椅子畫成圓的，盆栽是花盆加一團葉子，書櫃畫出書，矮桌有四隻腳，床單是淡紫色），另外每件塗一個顏色（`<組名>-ids.png`，給 cut.py 認每件的形狀），記下圖在世界裡的位置（`groups.json`）；再畫一張沒有建築的外面（`env-blockout.png`）。
+2. 請 Gemini（Antigravity 的 `agy`）照著方塊圖重畫成正式的圖：`prompt-furniture.txt`、`prompt-env.txt`、`prompt-env-night.txt`、`prompt-textures.txt`。畫好的放進 `gen/`（`<組名>.jpg`、`env-day.jpg`、`env-night.jpg`、`tex-<區域>.jpg`）。
+   家具也可以用本機的 ComfyUI（Anima 的 WAI ANIMA 模型）畫：`python -B art-src/scene/comfy.py <組名>` 用方塊圖做圖生圖，只重畫家具的輪廓裡面，一次出幾張到 `comfy/`；`sheet.py` 排成對照表方便挑，挑好的複製成 `gen/<組名>.png`。
+   晚上的外面：`night.py` 把 `env-day.jpg` 調成夜色、在路燈下和建築四周加暖光，再用 WAI ANIMA 輕輕重畫一次（東西的位置都不變），挑好的存成 `gen/env-night.png`。
+   材質：`texture.py` 用程式排出人字拼木地板（本來就能無縫重複），WAI ANIMA 上色後，把圖移半格、只重畫中間的十字接縫，挑好的存成 `gen/tex-boss.png`（png 的材質 cut.py 直接用，不再裁切）。這幾支共用 `comfyapi.py`。
+3. `python -B art-src/scene/cut.py`：去掉洋紅色底、把每組切成每一件一層（照方塊切；`OUTLINE` 裡的組，例如圓桌和椅子，照畫出來的輪廓切）、材質做成可以重複、寫出 `public/office-art/scene/` 和 scene.json。
+
 - 正式素材：`public/office-art/art.json` 和它指到的圖片。
 - 其他素材組：`public/office-art/<資料夾>/art.json`，例如示範用的 `_demo/`（這個儲存庫不附任何圖檔，範例裡提到的 `_demo` 要自己準備）。
 - 只能用原創美術，不可以使用或模仿現有遊戲的角色、素材或畫面。

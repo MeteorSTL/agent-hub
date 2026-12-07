@@ -3,10 +3,11 @@
 // office, and idle members wander the lounge and the lobby (a coffee, a snack, a chat with someone).
 // The floor plan is fixed (PLAN below); which desk is whose, each member's look and the wanderers are stored in the hub
 // (/api/base-layout). Wheel to zoom in; only while zoomed can you drag to look around. In edit mode ("調整座位") drag a
-// nameplate onto another desk to swap seats. Uses the page's globals (state, esc, chan, api, loadChannel, openForm, ...).
+// nameplate onto another desk to swap seats. Uses app.js's globals (state, esc, api, loadChannel, openMember, openSheet, ...).
 window.office = (() => {
   // ---------- geometry: tiles (x runs to the back-right wall, y to the back-left wall), world px for drawing ----------
   const GW = 28, GD = 18, WALL = 3.2; // the floor in tiles, the back walls' height in tiles
+  const GZ = -0.3; // the ground outside: a step below the office floor
   const T = 48; // one tile along x moves T px right and T/2 down; one tile up is T px
   const PAD = 48;
   const OX = PAD + GD * T, OY = PAD + 40 + WALL * T;
@@ -24,20 +25,29 @@ window.office = (() => {
   let world = null;
 
   // ---------- the floor plan ----------
-  const ZONES = [ // floor tints
-    { x: 0, y: 0, w: 8, d: 9, c: '#f1e0c3' }, // lounge
-    { x: 0, y: 9.5, w: 8.5, d: 8.5, c: '#dedad2' }, // lobby
-    { x: 22, y: 0, w: 6, d: 7, c: '#e3ddf0' }, // rest pods
-    { x: 22, y: 7, w: 6, d: 11, c: '#f0d8cd' }, // the human's office
-    { x: 3, y: 17.3, w: 2, d: 0.7, c: '#b8b2a6' }, // the doormat at the entrance
+  const ZONES = [ // floor tints (k: the texture it takes from the painted scenery, if there is one)
+    { k: 'lounge', x: 0, y: 0, w: 8, d: 9, c: '#f1e0c3' },
+    { k: 'lobby', x: 0, y: 9.5, w: 8.5, d: 8.5, c: '#dedad2' },
+    { k: 'pods', x: 22, y: 0, w: 6, d: 7, c: '#e3ddf0' }, // the rest pods
+    { k: 'boss', x: 22, y: 7, w: 6, d: 11, c: '#f0d8cd' }, // the human's office
+    { k: 'mat', x: 3, y: 17.3, w: 2, d: 0.7, c: '#b8b2a6' }, // the doormat at the entrance
   ];
   const ENTRANCE = [4, 17.6];
   // Furniture: boxes in tiles (x, y, w, d, h; z = how high it floats, e.g. a monitor on a desk). Each one is its own
   // element layered by depth, so people walk in front of and behind it. "walk" pieces don't block the way (chairs, stools).
+  // The pieces of one thing (a desk with its partitions, chair and monitor) share a group. With painted furniture
+  // (art.json "furniture") a group is one painting cut into a layer per piece, so people still go in between.
   const PIECES = [];
-  const add = (x, y, w, d, h, c, o = {}) => { const p = { x, y, w, d, h, c, z: 0, ...o }; PIECES.push(p); return p; };
+  let inGroup = null; // { g: the group's name, a: where this one stands (tiles), n: its pieces so far }
+  const group = (g, ax, ay) => { inGroup = g ? { g, a: [ax, ay], n: 0 } : null; };
+  const add = (x, y, w, d, h, c, o = {}) => {
+    const p = { x, y, w, d, h, c, z: 0, ...o };
+    if (inGroup) Object.assign(p, { g: inGroup.g, a: inGroup.a, gi: inGroup.n++ });
+    PIECES.push(p); return p;
+  };
   const GLASS = '#b9d6ea';
   function glass(x0, y0, x1, y1) { // a straight glass wall, cut into tile-long panes so people layer right against it
+    group(null);
     const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) - 1e-6);
     for (let k = 0; k < n; k++) {
       const xa = x0 + (x1 - x0) * k / n, ya = y0 + (y1 - y0) * k / n, xb = x0 + (x1 - x0) * (k + 1) / n, yb = y0 + (y1 - y0) * (k + 1) / n;
@@ -45,20 +55,21 @@ window.office = (() => {
     }
   }
   // lounge: a counter with the coffee machine, a fridge, a round table with two stools, a sofa, a plant
-  add(0.4, 0.3, 5, 1, 1.1, '#c49a6c'); add(1, 0.45, 0.7, 0.6, 0.7, '#55524c', { z: 1.1 });
-  add(6, 0.3, 1.2, 1, 2.4, '#d8d8d8');
-  add(3.2, 3.6, 1.6, 1.6, 0.8, '#d8b88f'); add(2.3, 4.1, 0.6, 0.6, 0.5, '#8a8a8a', { walk: true }); add(5.1, 4.1, 0.6, 0.6, 0.5, '#8a8a8a', { walk: true });
-  add(1, 6.4, 4.5, 0.35, 1.2, '#7f9cc0'); add(1, 6.75, 4.5, 1, 0.6, '#8fabce');
-  add(7.1, 7.6, 0.6, 0.6, 1.3, '#6a9a5a');
+  group('counter', 0.4, 0.3); add(0.4, 0.3, 5, 1, 1.1, '#c49a6c'); add(1, 0.45, 0.7, 0.6, 0.7, '#55524c', { z: 1.1 });
+  group('fridge', 6, 0.3); add(6, 0.3, 1.2, 1, 2.4, '#d8d8d8');
+  group('table', 2.3, 3.6); add(3.2, 3.6, 1.6, 1.6, 0.8, '#d8b88f'); add(2.3, 4.1, 0.6, 0.6, 0.5, '#8a8a8a', { walk: true }); add(5.1, 4.1, 0.6, 0.6, 0.5, '#8a8a8a', { walk: true });
+  group('sofa', 1, 6.4); add(1, 6.4, 4.5, 0.35, 1.2, '#7f9cc0'); add(1, 6.75, 4.5, 1, 0.6, '#8fabce');
+  group('plant', 7.1, 7.6); add(7.1, 7.6, 0.6, 0.6, 1.3, '#6a9a5a');
   // lobby: the reception counter and a plant (the status screen and the schedule board hang on the wall: see boards)
-  add(2, 13, 4, 1, 1.1, '#c49a6c');
-  add(7.3, 16.8, 0.6, 0.6, 1.3, '#6a9a5a');
+  group('reception', 2, 13); add(2, 13, 4, 1, 1.1, '#c49a6c');
+  group('plant', 7.3, 16.8); add(7.3, 16.8, 0.6, 0.6, 1.3, '#6a9a5a');
   // desks: two columns of five, each with a partition behind and on its left, the chair behind the desk (people face you)
   const DESKS = Array.from({ length: DESK_COUNT }, (_, i) => {
     const x = i % 2 ? 16 : 10.6, y = 1.9 + Math.floor(i / 2) * 3.2;
     return { i, x, y, seat: [x + 1.5, y + 0.55] };
   });
   for (const d of DESKS) {
+    group('desk', d.x, d.y);
     add(d.x - 0.1, d.y - 0.2, 3.3, 0.15, 1.5, '#a9bccd');
     add(d.x - 0.3, d.y - 0.2, 0.15, 3.0, 1.5, '#a9bccd');
     add(d.x + 1.15, d.y + 0.2, 0.7, 0.7, 0.55, '#56585c', { walk: true });
@@ -68,15 +79,16 @@ window.office = (() => {
   // rest pods: three beds behind glass (door on the side facing the desks)
   glass(22, 0, 22, 4.8); glass(22, 6.4, 22, 7);
   const BEDS = [0, 1, 2].map((j) => ({ j, at: [23.4 + j * 1.8, 2.4] }));
-  for (const b of BEDS) { add(b.at[0] - 0.7, 0.4, 1.4, 3.4, 0.5, '#efe9f7', { rid: 'dorm' }); add(b.at[0] - 0.7, 0.4, 1.4, 0.7, 0.68, '#ffffff', { rid: 'dorm' }); }
+  for (const b of BEDS) { group('bed', b.at[0] - 0.7, 0.4); add(b.at[0] - 0.7, 0.4, 1.4, 3.4, 0.5, '#efe9f7', { rid: 'dorm' }); add(b.at[0] - 0.7, 0.4, 1.4, 0.7, 0.68, '#ffffff', { rid: 'dorm' }); }
   // the human's office: glass on two sides (door toward the desks), a bookshelf with the handoff notes, a big desk, a sofa
   glass(22, 7, 28, 7); glass(22, 7, 22, 9); glass(22, 10.8, 22, 18);
-  add(22.5, 7.35, 2.6, 0.6, 2.4, '#a6744f', { rid: 'arc' });
-  add(25.2, 9.4, 0.9, 0.9, 0.75, '#3a3a3a', { walk: true });
+  group('shelf', 22.5, 7.35); add(22.5, 7.35, 2.6, 0.6, 2.4, '#a6744f', { rid: 'arc' });
+  group('boss', 23.6, 9.4); add(25.2, 9.4, 0.9, 0.9, 0.75, '#3a3a3a', { walk: true });
   add(23.6, 10.7, 3.6, 1.8, 1.05, '#8a5a3c', { rid: 'boss' }); add(25, 12.1, 1.1, 0.15, 0.75, '#2f3338', { z: 1.05, rid: 'boss', mon: 'boss' });
-  add(24.2, 14.5, 2, 1, 0.45, '#d8b88f');
-  add(23.2, 16.1, 4, 0.3, 1.1, '#c87d5e'); add(23.2, 16.4, 4, 1, 0.6, '#d68e70');
-  add(27.2, 7.5, 0.6, 0.6, 1.3, '#6a9a5a');
+  group('bsofa', 23.2, 13.7); add(23.2, 13.7, 4, 0.3, 1.1, '#c87d5e'); add(23.2, 14, 4, 1, 0.6, '#d68e70'); // facing you, the low table in front
+  group('ctable', 24.2, 15.6); add(24.2, 15.6, 2, 1, 0.45, '#d8b88f');
+  group('plant', 27.2, 7.5); add(27.2, 7.5, 0.6, 0.6, 1.3, '#6a9a5a');
+  group(null);
   const BOSS_SEAT = [25.65, 9.85];
   // where idle people go to do something: the spot, what they do there, and what they look at
   const SPOTS = [
@@ -165,7 +177,7 @@ window.office = (() => {
 
   // ---------- art: optional character sprite sheets (public/office-art/art.json "chars", see its README.md) ----------
   // The set comes from ?art=<folder> or localStorage 'hub.officeArt' (office-art/<folder>/art.json), else office-art/art.json.
-  // Furniture is drawn by the code for now.
+  // The scenery has its own optional paintings: see loadScene.
   let ART = null;
   const ANIMS = ['idle', 'walk', 'work', 'sleep', 'coffee', 'read', 'snack', 'chat', 'chatcoffee', 'chatsnack'];
   function artDir() {
@@ -209,6 +221,38 @@ window.office = (() => {
     return art;
   }
   const cu = (u) => `url('${u.replace(/'/g, '%27')}')`;
+  // ---------- painted scenery: optional (public/office-art/scene/scene.json, made by art-src/scene/cut.py) ----------
+  // { box: [x, y, w, h] (world px the surroundings paintings cover), day, night: those paintings, edge: { day, night }: the
+  //   colour round their edges, ground: { day, night: { lawn, pave, road } }: the paintings' ground colours (the plain ground drawn round
+  //   it for windows wider than it), floors: { <zone>|work|wall: { src, span: tiles one copy covers } }: textures that repeat,
+  //   furniture: { <group>: [{ gi, src, at: [x, y], size: [w, h] }] }: a group's painting cut into a layer per piece, at: world
+  //   px from where the group stands (P of its anchor) }. Paths are relative to office-art/. Whatever has no painting is
+  //   drawn by the code as before. Off with localStorage 'hub.officePaint' = '0' (the office's right-click menu).
+  let SCENE = null, hasPaint = false; // hasPaint: scene.json is there (switched on or not)
+  const paintOff = () => { try { return localStorage.getItem('hub.officePaint') === '0'; } catch { return false; } };
+  async function loadScene() {
+    let m;
+    try { const r = await fetch('/office-art/scene/scene.json', { cache: 'no-cache' }); hasPaint = r.ok; if (!r.ok || paintOff()) return null; m = await r.json(); }
+    catch (e) { console.warn('office scene: scene.json', e.message); return null; }
+    const url = (p) => (typeof p === 'string' && p ? new URL(p, location.origin + '/office-art/').href : null);
+    const nums = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isFinite(+v)) ? a.map(Number) : null;
+    const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : null);
+    const s = { box: nums(m.box, 4) || [-640, -291, 3584, 2016], day: url(m.day), night: url(m.night), edge: { day: hex(m.edge?.day), night: hex(m.edge?.night) }, floors: {}, furniture: {} };
+    const ground = (g = {}, lawn) => ({ lawn: hex(g.lawn) || lawn, pave: hex(g.pave), road: hex(g.road) }); // the flat ground round a painting, in its colours
+    s.ground = { day: ground(m.ground?.day, s.edge.day), night: ground(m.ground?.night, s.edge.night) };
+    for (const [k, f] of Object.entries(m.floors || {})) if (url(f?.src) && +f.span > 0) s.floors[k] = { src: url(f.src), span: +f.span };
+    for (const [g, list] of Object.entries(m.furniture || {})) {
+      const ok = (Array.isArray(list) ? list : []).filter((l) => Number.isInteger(l?.gi) && url(l.src) && nums(l.at, 2) && nums(l.size, 2));
+      if (ok.length) s.furniture[g] = ok.map((l) => ({ gi: l.gi, src: url(l.src), at: nums(l.at, 2), size: nums(l.size, 2) }));
+    }
+    console.info(`office scene: ${s.day ? '外面有畫' : '外面用程式畫'}，地板材質 ${Object.keys(s.floors).length} 種，家具 ${Object.keys(s.furniture).length} 組有畫`);
+    return s;
+  }
+  function dimColor(hex) { // roughly what the painting's night filter (app.css: brightness .5, saturate .7) does to a colour
+    const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => v * 0.5);
+    const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    return '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(l + (v - l) * 0.7))).toString(16).padStart(2, '0')).join('');
+  }
   function charArt(a) { // the look picked for this member, else their own sheet, else their type's (claude, codex, human), else the default
     if (!ART) return null;
     const c = ART.chars, pick = a.npc ? a.npc.look : L?.looks?.[a.name];
@@ -322,32 +366,158 @@ window.office = (() => {
       + poly([[x + w, y, z], [x + w, y + d, z], [x + w, y + d, z + h], [x + w, y, z + h]], shade(c, 0.7))
       + poly([[x, y, z + h], [x + w, y, z + h], [x + w, y + d, z + h], [x, y + d, z + h]], c);
   }
-  function floorSvg() {
-    let s = poly([[0, 0, 0], [GW, 0, 0], [GW, GD, 0], [0, GD, 0]], '#e6e3dc');
-    for (let x = 2; x < GW; x += 2) s += `<line x1="${P(x, 0)[0]}" y1="${P(x, 0)[1]}" x2="${P(x, GD)[0]}" y2="${P(x, GD)[1]}" stroke="#000" stroke-opacity=".035"/>`;
-    for (let y = 2; y < GD; y += 2) s += `<line x1="${P(0, y)[0]}" y1="${P(0, y)[1]}" x2="${P(GW, y)[0]}" y2="${P(GW, y)[1]}" stroke="#000" stroke-opacity=".035"/>`;
-    for (const z of ZONES) s += poly([[z.x, z.y, 0], [z.x + z.w, z.y, 0], [z.x + z.w, z.y + z.d, 0], [z.x, z.y + z.d, 0]], z.c);
+  // A texture of the painted scenery laid on a plane: tile coords (u, v) -> world px is [OX, OY] + u * (a, b) + v * (c, d).
+  // The floor: u = x, v = y. The back walls: u runs along the wall to the right, v = -z (down the wall).
+  const PLANES = { floor: [T, T / 2, -T, T / 2], wallR: [T, T / 2, 0, T], wallL: [T, -T / 2, 0, T] };
+  function texDefs() {
+    let s = '';
+    for (const [k, f] of Object.entries(SCENE?.floors || {})) for (const [pl, [a, b, c, d]] of Object.entries(PLANES)) {
+      if ((k === 'wall') !== pl.startsWith('wall')) continue;
+      const q = f.span / 512; // the image is drawn 512 units wide: one unit is q tiles
+      s += `<pattern id="otx-${k}${k === 'wall' ? '-' + pl : ''}" patternUnits="userSpaceOnUse" width="512" height="512" patternTransform="matrix(${[a * q, b * q, c * q, d * q, OX, OY].map((v) => +v.toFixed(4)).join(' ')})">`
+        + `<image href="${esc(f.src)}" width="512" height="512" preserveAspectRatio="none"/></pattern>`;
+    }
+    return s ? `<defs>${s}</defs>` : '';
+  }
+  const texFill = (k, c, id = k) => (SCENE?.floors?.[k] ? `url(#otx-${id})` : c);
+  function floorInner() {
+    // the plinth: the office floor stands a step above the ground outside; you see its two front edges
+    let s = texDefs() + poly([[0, GD, GZ], [GW, GD, GZ], [GW, GD, 0], [0, GD, 0]], '#cdc5b5') + poly([[GW, 0, GZ], [GW, GD, GZ], [GW, GD, 0], [GW, 0, 0]], '#b8b0a0');
+    s += poly([[0, 0, 0], [GW, 0, 0], [GW, GD, 0], [0, GD, 0]], texFill('work', '#e6e3dc'));
+    if (!SCENE?.floors?.work) { // plain floor: faint lines every two tiles
+      for (let x = 2; x < GW; x += 2) s += `<line x1="${P(x, 0)[0]}" y1="${P(x, 0)[1]}" x2="${P(x, GD)[0]}" y2="${P(x, GD)[1]}" stroke="#000" stroke-opacity=".035"/>`;
+      for (let y = 2; y < GD; y += 2) s += `<line x1="${P(0, y)[0]}" y1="${P(0, y)[1]}" x2="${P(GW, y)[0]}" y2="${P(GW, y)[1]}" stroke="#000" stroke-opacity=".035"/>`;
+    }
+    for (const z of ZONES) s += poly([[z.x, z.y, 0], [z.x + z.w, z.y, 0], [z.x + z.w, z.y + z.d, 0], [z.x, z.y + z.d, 0]], texFill(z.k, z.c));
     // the two back walls (the front ones are left out so you can see in), their tops, and the windows
-    s += poly([[0, 0, 0], [GW, 0, 0], [GW, 0, WALL], [0, 0, WALL]], '#f5f3ef') + poly([[0, 0, 0], [0, GD, 0], [0, GD, WALL], [0, 0, WALL]], '#e2dfd8');
+    const wallR = [[0, 0, 0], [GW, 0, 0], [GW, 0, WALL], [0, 0, WALL]], wallL = [[0, 0, 0], [0, GD, 0], [0, GD, WALL], [0, 0, WALL]];
+    s += poly(wallR, texFill('wall', '#f5f3ef', 'wall-wallR')) + poly(wallL, texFill('wall', '#e2dfd8', 'wall-wallL'));
+    if (SCENE?.floors?.wall) s += poly(wallL, '#3a2f20', ' fill-opacity=".08"'); // the left wall is a little in shadow
     s += poly([[0, 0, 0.18], [GW, 0, 0.18], [GW, 0, 0], [0, 0, 0]], '#cfc8bb') + poly([[0, 0, 0.18], [0, GD, 0.18], [0, GD, 0], [0, 0, 0]], '#c4bdaf'); // skirting
     s += poly([[-0.25, -0.25, WALL], [GW, -0.25, WALL], [GW, 0, WALL], [0, 0, WALL], [0, GD, WALL], [-0.25, GD, WALL]], '#bdb5a6');
-    s += poly([[GW, -0.25, WALL], [GW, 0, WALL], [GW, 0, 0], [GW, -0.25, 0]], '#a9a192') + poly([[-0.25, GD, WALL], [0, GD, WALL], [0, GD, 0], [-0.25, GD, 0]], '#b3ab9c');
-    for (const [a, b] of [[9.5, 15], [15.5, 21]]) s += poly([[a, 0, 1.1], [b, 0, 1.1], [b, 0, 2.7], [a, 0, 2.7]], '#cfe3f2') + poly([[a, 0, 1.1], [b, 0, 1.1], [b, 0, 1.2], [a, 0, 1.2]], '#b8b0a2');
-    for (const [a, b] of [[1.5, 5]]) s += poly([[0, a, 1.2], [0, b, 1.2], [0, b, 2.7], [0, a, 2.7]], '#cfe3f2');
-    return `<svg class="ofloor" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${s}</svg>`;
+    s += poly([[GW, -0.25, WALL], [GW, 0, WALL], [GW, 0, GZ], [GW, -0.25, GZ]], '#a9a192') + poly([[-0.25, GD, WALL], [0, GD, WALL], [0, GD, GZ], [-0.25, GD, GZ]], '#b3ab9c');
+    s += '<defs><linearGradient id="owin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9d2ee"/><stop offset="1" stop-color="#e2f1fb"/></linearGradient></defs>';
+    for (const [a, b] of [[9.5, 15], [15.5, 21]]) s += windowSvg(true, a, b, 1.1, 2.7);
+    s += windowSvg(false, 1.5, 5, 1.2, 2.7);
+    return s;
   }
+  function windowSvg(onX, a, b, z0, z1) { // a window in a back wall (the y = 0 one, else the x = 0 one): frame, sky, a glint, mullions, the sill
+    const at = (u, z) => (onX ? [u, 0, z] : [0, u, z]), q = (u0, u1, za, zb) => [at(u0, za), at(u1, za), at(u1, zb), at(u0, zb)];
+    let s = poly(q(a - 0.1, b + 0.1, z0 - 0.1, z1 + 0.1), '#ddd6c9') + poly(q(a, b, z0, z1), 'url(#owin)');
+    const n = Math.max(1, Math.round((b - a) / 1.8));
+    for (let k = 1; k < n; k++) { const u = a + (b - a) * k / n; s += poly(q(u - 0.05, u + 0.05, z0, z1), '#ddd6c9'); }
+    const g = a + (b - a) / n * 0.3;
+    s += poly([at(g, z1), at(g + 0.45, z1), at(g + 0.05, z0), at(g - 0.4, z0)], '#fff', ' fill-opacity=".3"');
+    return s + poly(q(a - 0.18, b + 0.18, z0 - 0.17, z0 - 0.1), '#f1ece2') + poly(q(a - 0.18, b + 0.18, z0 - 0.1, z0 - 0.07), '#c9c1b3');
+  }
+
+  // ---------- around the building: the plot it stands on ----------
+  // Flat ground (lawn, pavements, the street) and whatever stands behind the back walls go under the building; trees,
+  // lamps and planters in front of it go over it. None of those reaches into a room, so they never hide a person.
+  const ENV = [-1700, -1000, 5700, 3600]; // the part of the world (px) the surroundings are drawn for: x, y, w, h
+  const TREES = [[-3.2, 2.5, 1.15], [-3.6, 8.6, 1], [-3, 14.2, 1.25], [4.5, -3.2, 1.1], [11.2, -3.6, 1.3], [18.6, -3.1, 1], [25.2, -3.4, 1.2],
+    [32.4, 2.6, 1.2], [35, 8.4, 1], [32.6, 14.6, 1.3], [-5.5, 31, 1.1], [5.5, 31.4, 1.25], [15.5, 31, 1], [25.5, 31.4, 1.3], [35.5, 31, 1.1]]; // x, y, size
+  const LAMPS = [[-3.5, 20.7], [10, 20.7], [24, 20.7], [30.6, 9]];
+  const PLANTERS = [[8, 18.5, 3.2, 0.6], [13.5, 18.5, 3.2, 0.6], [19, 18.5, 3.2, 0.6], [28.5, 2, 0.6, 3.6], [28.5, 12.5, 0.6, 3.6]]; // x, y, w, d
+  const area = (x0, y0, x1, y1, c, z = GZ, extra = '') => poly([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], c, extra);
+  const FAR = 70; // how far the lawn and the street go, in tiles
+  function treeSvg([x, y, s]) {
+    const [gx, gy] = P(x, y, GZ), [cx, cy] = P(x, y, GZ + 1.25 * s + 0.8 * s), r = 50 * s;
+    return `<ellipse cx="${gx}" cy="${gy}" rx="${56 * s}" ry="${28 * s}" fill="#2c3a22" fill-opacity=".16"/>`
+      + boxSvg({ x: x - 0.14, y: y - 0.14, w: 0.28, d: 0.28, h: 1.3 * s, z: GZ, c: '#8b6b4d' })
+      + `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#6f9f5c"/><circle cx="${cx - r * 0.22}" cy="${cy - r * 0.26}" r="${r * 0.66}" fill="#8cbc74"/>`;
+  }
+  function lampSvg([x, y]) {
+    const [hx, hy] = P(x, y, GZ + 2.45);
+    return boxSvg({ x: x - 0.06, y: y - 0.06, w: 0.12, d: 0.12, h: 2.3, z: GZ, c: '#5f636a' }) + boxSvg({ x: x - 0.17, y: y - 0.17, w: 0.34, d: 0.34, h: 0.18, z: GZ + 2.3, c: '#4c5057' })
+      + `<circle class="oglow" cx="${hx}" cy="${hy + 16}" r="70" fill="url(#oglow)"/><circle cx="${hx}" cy="${hy + 9}" r="5" fill="#fff4cc"/>`;
+  }
+  function planterSvg([x, y, w, d]) {
+    let s = boxSvg({ x, y, w, d, h: 0.42, z: GZ, c: '#b49c80' }) + area(x + 0.06, y + 0.06, x + w - 0.06, y + d - 0.06, '#7fae66', GZ + 0.43);
+    for (let i = 0.35; i < Math.max(w, d) - 0.2; i += 0.55) { const [fx, fy] = P(w > d ? x + i : x + w / 2, w > d ? y + d / 2 : y + i, GZ + 0.5); s += `<circle cx="${fx}" cy="${fy}" r="5" fill="${['#f2b6c6', '#fff1a8', '#f7c9a0'][Math.round(i * 2) % 3]}"/>`; }
+    return s;
+  }
+  function envBackInner() {
+    let s = GLOW_DEF + area(-FAR, -FAR, FAR + GW, FAR + GD, '#cfe0b3'); // the lawn
+    s += area(-FAR, 18, FAR + GW, 21, '#e7e2d6') + area(-FAR, 21, FAR + GW, 21.25, '#cbc4b5'); // the pavement in front, its kerb
+    s += area(-FAR, 21.25, FAR + GW, 26.25, '#8c9098'); // the street
+    for (let x = -FAR; x < FAR + GW; x += 3) s += area(x, 23.65, x + 1.6, 23.85, '#f4f1e8', GZ + 0.005);
+    for (let x = 2.6; x < 5.6; x += 0.5) s += area(x, 21.6, x + 0.28, 25.9, '#f4f1e8', GZ + 0.006); // the crossing by the door
+    s += area(-FAR, 26.25, FAR + GW, 26.5, '#cbc4b5') + area(-FAR, 26.5, FAR + GW, 29, '#e7e2d6'); // the far kerb and pavement
+    s += area(GW, -FAR, GW + 2.6, 18, '#e7e2d6'); // a path along the side of the building
+    s += boxSvg({ x: 3, y: 18, w: 2, d: 0.45, h: 0.15, z: GZ, c: '#d9d2c4' }); // the step up to the door
+    for (const t of TREES) if (t[0] < 0 || t[1] < 0) s += treeSvg(t); // behind the back walls: their crowns show over the top
+    return s;
+  }
+  function envFrontInner() {
+    let s = '';
+    for (const p of PLANTERS) s += planterSvg(p);
+    for (const l of LAMPS) s += lampSvg(l);
+    for (const t of TREES) if (t[0] >= 0 && t[1] >= 0) s += treeSvg(t);
+    return s;
+  }
+  function groundInner({ lawn, pave, road } = {}) { // under the painted surroundings: the same ground, flat
+    lawn ||= '#cfe0b3'; pave ||= '#e7e2d6'; road ||= '#8c9098';
+    let s = area(-FAR, -FAR, FAR + GW, FAR + GD, lawn) + area(-FAR, 18, FAR + GW, 21.25, pave) + area(-FAR, 21.25, FAR + GW, 26.25, road);
+    for (let x = -FAR; x < FAR + GW; x += 3) s += area(x, 23.65, x + 1.6, 23.85, '#f4f1e8', GZ + 0.005);
+    return s + area(-FAR, 26.25, FAR + GW, 29, pave) + area(GW, -FAR, GW + 2.6, 18, pave);
+  }
+  const GLOW_DEF = '<defs><radialGradient id="oglow"><stop offset="0" stop-color="#ffe7a3" stop-opacity=".75"/><stop offset="1" stop-color="#ffe7a3" stop-opacity="0"/></radialGradient></defs>';
+  function glowInner(ground) { // over the painted surroundings: only the street lamps' light (seen at night), round the head and,
+    // unless the night painting has its own pools of light, on the ground
+    return GLOW_DEF + LAMPS.map(([x, y]) => {
+      const [hx, hy] = P(x, y, GZ + 2.45), [gx, gy] = P(x, y, GZ);
+      return (ground ? `<ellipse class="oglow" cx="${gx}" cy="${gy}" rx="105" ry="52" fill="url(#oglow)"/>` : '') + `<circle class="oglow" cx="${hx}" cy="${hy + 14}" r="58" fill="url(#oglow)"/>`;
+    }).join('');
+  }
+  function pieceInner(p) { // a piece of furniture: its layer of the group's painting, else a box drawn by the code
+    const art = p.g && SCENE?.furniture?.[p.g];
+    if (!art) return boxSvg(p);
+    const l = art.find((x) => x.gi === p.gi), [ax, ay] = P(p.a[0], p.a[1]);
+    return (l ? `<image href="${esc(l.src)}" x="${(ax + l.at[0]).toFixed(2)}" y="${(ay + l.at[1]).toFixed(2)}" width="${l.size[0]}" height="${l.size[1]}" preserveAspectRatio="none"/>` : '')
+      + (p.rid ? `<g class="hit">${boxSvg(p)}</g>` : ''); // the box, unseen: still what you click
+  }
+  const svgAt = (cls, [x, y, w, h], inner, style = '') => `<svg class="${cls}" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}" style="left:${x}px;top:${y}px${style}">${inner}</svg>`;
   const flLabel = (x, y, text, cls = '') => { const [sx, sy] = P(x, y); return `<div class="ofl ${cls}" style="left:${sx}px;top:${sy}px">${esc(text)}</div>`; };
   function buildScene() {
-    let h = floorSvg();
-    h += flLabel(0.7, 7.9, '茶水休息區') + flLabel(0.7, 16.5, '大廳') + flLabel(8.4, 16.5, '工位區') + flLabel(22.5, 6.1, '休息艙') + flLabel(22.5, 16.7, '辦公室', 'boss');
+    const S = SCENE, root = $root(), [bx, by, bw, bh] = S?.box || [];
+    const painting = (src, cls) => `<div class="opaint${cls}" style="left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;background-image:${cu(src)}"></div>`;
+    let h = !S?.day ? svgAt('oenv', ENV, envBackInner()) : svgAt('oenv ground', ENV, groundInner(S.ground.day)) + painting(S.day, '')
+      + (S.night ? svgAt('oenv ground night', ENV, groundInner(S.ground.night)) + painting(S.night, ' night') : ''); // the night ones fade in over the day ones
+    h += svgAt('ofloor', [0, 0, W, H], floorInner());
+    h += flLabel(0.7, 7.9, '茶水休息區') + flLabel(0.7, 16.5, '大廳') + flLabel(8.4, 16.5, '工位區') + flLabel(22.5, 6.1, '休息艙') + flLabel(22.5, 17, '辦公室', 'boss');
     PIECES.forEach((p, n) => {
       const cx = p.x + p.w / 2, cy = p.y + p.d / 2;
-      h += `<svg class="op${p.mon != null ? ' mon' : ''}" data-n="${n}"${p.rid ? ` data-rid="${p.rid}"` : ''}${p.mon != null ? ` data-mon="${p.mon}"` : ''} style="z-index:${depth(cx, cy)}${p.op ? `;opacity:${p.op}` : ''}">${boxSvg(p)}${p.mon != null ? `<circle class="led" cx="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[0]}" cy="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[1]}" r="2.6"/>` : ''}</svg>`;
+      h += `<svg class="op${p.mon != null ? ' mon' : ''}" data-n="${n}"${p.rid ? ` data-rid="${p.rid}"` : ''}${p.mon != null ? ` data-mon="${p.mon}"` : ''} style="z-index:${depth(cx, cy)}${p.op ? `;opacity:${p.op}` : ''}">${pieceInner(p)}${p.mon != null ? `<circle class="led" cx="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[0]}" cy="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[1]}" r="2.6"/>` : ''}</svg>`;
     });
     // nameplates on the partition behind each chair (the desk fronts are hidden by the next row's partitions)
-    for (const d of DESKS) { const [sx, sy] = P(d.x + 0.3, d.y - 0.04, 1.42); h += `<div class="oplate" data-rid="desk:${d.i}" data-plate="${d.i}" style="left:${sx}px;top:${sy}px;width:${2.4 * T}px;height:${0.42 * T}px;z-index:${depth(d.x + 1.5, d.y - 0.04)}"></div>`; }
+    for (const d of DESKS) { const [sx, sy] = P(d.x + 0.3, d.y - 0.04, 1.42); h += `<div class="oplate" data-rid="desk:${d.i}" data-plate="${d.i}" style="left:${sx}px;top:${sy}px;width:${2.4 * T}px;height:${0.42 * T}px;z-index:${depth(...d.seat) + 1}"></div>`; } // over the chair's back, under whoever sits there
     for (const b of BOARDS) { const [sx, sy] = P(0.22, b.y0, b.z); h += `<div class="${b.cls}" data-rid="${b.rid}" style="left:${sx}px;top:${sy}px;width:${(b.y0 - b.y1) * T}px;height:${b.h * T}px;z-index:${depth(0.2, (b.y0 + b.y1) / 2)}"></div>`; }
+    h += S?.day ? svgAt('oenv front glow', ENV, glowInner(!S.night)) : svgAt('oenv front', ENV, envFrontInner());
     scene.innerHTML = h;
+    // round the paintings: their edge colour (the night one dimmed like the rest, unless there is a night painting)
+    root.classList.toggle('painted', !!S?.day);
+    const day = S?.day && (S.edge.day || '#9bba6a');
+    if (day) { root.style.setProperty('--paint-edge', day); root.style.setProperty('--paint-edge-night', (S.night && S.edge.night) || dimColor(day)); }
+    else { root.style.removeProperty('--paint-edge'); root.style.removeProperty('--paint-edge-night'); }
+  }
+  // The whole still picture (surroundings, building, furniture; no people, nameplates or labels) as one svg: the
+  // drawing a painter works over. box: the part of the world (px) to draw, [x, y, w, h]; size: the image's pixel width.
+  function sceneSvg({ box = [-640, -291, 3584, 2016], size = box[2], building = true } = {}) {
+    const [x, y, w, h] = box, k = size / w;
+    if (!building) { // the surroundings alone: where the building goes is left as a plain beige lot
+      const lot = poly([[-0.4, -0.4, GZ], [GW + 0.2, -0.4, GZ], [GW + 0.2, GD + 0.2, GZ], [-0.4, GD + 0.2, GZ]], '#e9dfcf');
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(size)}" height="${Math.round(h * k)}" viewBox="${x} ${y} ${w} ${h}">`
+        + `<style>.oglow { display: none; }</style><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#cfe0b3"/>${envBackInner()}${lot}${envFrontInner()}</svg>`;
+    }
+    const parts = PIECES.map((p) => ({ d: depth(p.x + p.w / 2, p.y + p.d / 2), s: `<g${p.op ? ` opacity="${p.op}"` : ''}>${boxSvg(p)}</g>` }));
+    for (const b of BOARDS) { // the lobby screen and the schedule board: plain panels on the wall (the page writes on them)
+      const q = [[0.04, b.y0, b.z], [0.04, b.y1, b.z], [0.04, b.y1, b.z - b.h], [0.04, b.y0, b.z - b.h]];
+      parts.push({ d: depth(0.2, (b.y0 + b.y1) / 2), s: poly(q, b.cls === 'oscreen' ? '#2a2f37' : '#f3eee2', ` stroke="${b.cls === 'oscreen' ? '#3a3f47' : '#b08a62'}" stroke-width="6"`) });
+    }
+    parts.sort((a, b) => a.d - b.d);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(size)}" height="${Math.round(h * k)}" viewBox="${x} ${y} ${w} ${h}">`
+      + `<style>.oglow { display: none; }</style><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#cfe0b3"/>${envBackInner()}${floorInner()}${parts.map((p) => p.s).join('')}${envFrontInner()}</svg>`;
   }
   const hm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   function whenText(t) { // a next run: "09:00" today, "明天 09:00", else "11/27 09:00"
@@ -360,7 +530,7 @@ window.office = (() => {
     for (const el of scene.querySelectorAll('[data-plate]')) {
       const s = seats.get(+el.dataset.plate), a = s && byName.get(s.name);
       el.textContent = s ? s.name : '空位';
-      el.className = `oplate${s ? '' : ' free'}${s && !s.fixed ? ' temp' : ''}${a && kindOf(a) === 'off' ? ' off' : ''}${s?.name === me ? ' me' : ''}${dragFrom === +el.dataset.plate ? ' from' : ''}`;
+      el.className = `oplate${s ? '' : ' free'}${s && !s.fixed ? ' temp' : ''}${a && kindOf(a) === 'off' ? ' off' : ''}${s?.name === me ? ' me' : ''}${dragFrom === +el.dataset.plate ? ' from' : ''}${flashPlate.i === +el.dataset.plate && flashPlate.until > Date.now() ? ' found' : ''}`;
       if (s) el.style.setProperty('--c', color(s.name)); else el.style.removeProperty('--c');
     }
     const boss = bossName();
@@ -392,9 +562,10 @@ window.office = (() => {
     st.el.style.left = sx.toFixed(1) + 'px'; st.el.style.top = sy.toFixed(1) + 'px';
     st.el.style.zIndex = depth(st.x, st.y) + (st.lift || 3);
   }
+  let hlSet = null; // members the page picks out (a status pill, the team-list row under the mouse); everyone else fades
   function paint(st, a) {
     const pose = st.path?.length ? 'walk' : st.pose || 'idle';
-    st.el.className = `bchar ${pose}${st.art ? ' bart' : ''}${st.name === me ? ' me' : ''}${st.act ? ` act-${st.act}${!st.art || st.art.anims[st.act] === st.art.anims.idle ? ' prop' : ''}` : ''}${st.left ? ' left' : ''}`;
+    st.el.className = `bchar ${pose}${st.art ? ' bart' : ''}${st.name === me ? ' me' : ''}${st.act ? ` act-${st.act}${!st.art || st.art.anims[st.act] === st.art.anims.idle ? ' prop' : ''}` : ''}${st.left ? ' left' : ''}${hlSet ? (hlSet.has(st.name) ? ' hl' : ' dimmed') : ''}${st.found > Date.now() ? ' found' : ''}`;
     if (a) st.tag.innerHTML = tagHtml(a, st);
   }
   const SIGNS = { coffee: '☕ 喝咖啡', read: '📖 看書', snack: '🍪 吃點心', chat: '💬 聊天中', chatcoffee: '☕ 一起喝咖啡', chatsnack: '🍪 一起吃點心' };
@@ -603,10 +774,11 @@ window.office = (() => {
 
   // ---------- camera ----------
   const apply = () => { if (world) world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`; };
-  const area = () => ({ x: 0, y: 56, w: innerWidth, h: innerHeight - 56 });
-  function visibleArea() { // the part not covered by the chat panel
-    const a = area(), chat = document.body.classList.contains('chat-open') && innerWidth > 900 ? document.getElementById('main').getBoundingClientRect() : null;
-    return chat ? { ...a, w: Math.max(200, chat.left - 8) } : a;
+  // Where the overview puts the building: the whole window between the top bar and the dock. The office is its own layer
+  // under everything; the page's panels (team list, conversation, the dock) float over it and never move or resize it.
+  function visibleArea() {
+    const top = 60, bottom = innerHeight - 70;
+    return { x: 0, y: top, w: Math.max(200, innerWidth), h: Math.max(100, bottom - top) };
   }
   const zoomed = () => view.k > minK * 1.01;
   function clamp() { // keep the floor covering the area while zoomed; centred when it is smaller
@@ -620,7 +792,7 @@ window.office = (() => {
     if (!relayout()) return;
     view.k = minK; clamp(); apply();
   }
-  function relayoutSoon() { // window or chat panel changed size: refit the overview, or keep the zoom and re-clamp
+  function relayoutSoon() { // the window changed size: refit the overview, or keep the zoom and re-clamp
     if (!zoomed()) return fit();
     relayout(); view.k = Math.max(view.k, minK); clamp(); apply();
   }
@@ -681,18 +853,20 @@ window.office = (() => {
     if (ptr && !ptr.moved) click(ptr.target);
     ptr = null;
   }
-  function click(t) {
+  function click(t) { // a person: their card (the page's); a place: what it is for; the bare floor: close the card
     if (editing) return;
-    const ch = t.closest('[data-char]'); if (ch) return memberInfo(ch.dataset.char);
-    const r = t.closest('[data-rid]'); if (r) openRoom(r.dataset.rid);
+    const ch = t.closest('[data-char]');
+    if (ch) return ch.dataset.char.startsWith('npc:') ? npcInfo(ch.dataset.char.slice(4)) : openMember(ch.dataset.char);
+    const r = t.closest('[data-rid]');
+    if (r) openRoom(r.dataset.rid); else closeMember();
   }
   function openRoom(rid) { // what clicking a place does (also used by the menus)
     if (rid === 'lobby') return loadChannel('general');
-    if (rid === 'sched') return chan(SCHED_CH) ? loadChannel(SCHED_CH) : editSchedules();
-    if (rid === 'arc') return archive().catch((err) => alert(err.message));
+    if (rid === 'sched') return openSheet('sched', { keep: true });
+    if (rid === 'arc') return openSheet('notes', { keep: true });
     if (rid === 'dorm') return dormInfo();
-    if (rid === 'boss') { const b = bossName(); return b && memberInfo(b); }
-    if (rid?.startsWith('desk:')) { const s = seatMap().get(+rid.slice(5)); return s ? memberInfo(s.name) : null; }
+    const owner = ownerOf(rid); // the corner office, a desk: whoever sits there
+    if (owner) openMember(owner);
   }
   function onWheel(e) {
     e.preventDefault();
@@ -704,25 +878,6 @@ window.office = (() => {
   }
 
   // ---------- dialogs ----------
-  function memberInfo(name) {
-    if (name.startsWith('npc:')) return npcInfo(name.slice(4));
-    const a = agentOf(name);
-    if (!a) return;
-    const k = kindOf(a), sleep = a.continues?.[0], di = deskOf(name), boss = bossName() === name;
-    const target = k === 'work' ? a.working.channel : k === 'sleep' ? sleep.channel : k === 'wait' ? calls.get(a.name)?.channel || null : null;
-    const doing = k === 'work' ? `⌨ 正在處理 #${esc(a.working.channel)}（${esc(mins(a.working.started))}${a.working.queued ? `，還有 ${a.working.queued} 件排隊` : ''}）`
-      : k === 'sleep' ? `😴 額度用完，${esc(fmtTime(sleep.at))} 在 #${esc(sleep.channel)} 自動繼續` : k === 'wait' ? `📣 在 #${esc(target || '')} 被 @，回覆後就不會再顯示`
-      : k === 'idle' ? (a.kind === 'human' ? '💻 在線' : '🚶 沒有工作，在辦公室閒逛') : '🌙 不在（離線）';
-    const seat = boss ? '🏢 角落的獨立辦公室' : di != null ? `🪑 ${di + 1} 號工位${isTemp(a) ? '（臨時，離開後讓出）' : ''}` : isTemp(a) ? '🪑 沒有空的工位，在茶水區等' : '';
-    openForm({
-      title: `${a.name}${a.name === me ? '（你）' : ''}`, okText: target ? `前往 #${target}` : '編輯標籤和頭貼',
-      fields: [{ key: 'info', type: 'html', html: `<div style="display:flex;gap:12px;align-items:center">${avatarHtml(a.name, 'width:56px;height:56px;margin:0;font-size:22px')}<div>
-        <div>${doing}</div><div class="st" style="margin-top:4px">${esc(labelOf(a))}${a.worker ? ' · 🤖 派工員' : ''}${a.project ? ' · 📁' + esc(a.project) : ''}${seat ? ' · ' + seat : ''}</div>
-        ${a.status ? `<div style="font-size:13px;margin-top:4px">💬 ${esc(a.status)}</div>` : ''}${chips(a.roles || [])}</div></div>` }, ...lookField(name)],
-      onSubmit: async (v) => { setLook(name, v.look); if (target) loadChannel(target); else setTimeout(() => editProfile(name), 50); },
-    });
-    document.getElementById('f_look')?.addEventListener('change', (e) => setLook(name, e.target.value)); // takes effect at once
-  }
   function npcInfo(id) { // a wanderer: rename it, pick its chibi
     const n = L?.npcs?.find((x) => x.id === id);
     if (!n) return;
@@ -757,31 +912,6 @@ window.office = (() => {
     const list = people().filter((a) => kindOf(a) === 'sleep');
     openForm({ title: '😴 休息艙', okText: '關閉', fields: [{ key: 'd', type: 'html', html: list.length ? list.map((a) => `<div class="card" style="margin:4px 0"><b>${esc(a.name)}</b>：額度用完，${esc(fmtTime(a.continues[0].at))} 在 #${esc(a.continues[0].channel)} 自動繼續</div>`).join('') : '<div class="muted">現在沒有人在休息。派工員額度用完、等重置時會來這裡睡。</div>' }], onSubmit: async () => {} });
   }
-  async function archive() {
-    // one tab per project; the first five notes are exactly what a worker reads when it starts a new conversation there
-    const projects = state.projects;
-    if (!projects.length) return openForm({ title: '📚 交接筆記', okText: '關閉', fields: [{ key: 'n', type: 'html', html: '<div class="muted">還沒有專案</div>' }], onSubmit: async () => {} });
-    const here = chan(state.channel)?.project;
-    let cur = [here, localStorage.getItem('hub.arcTab')].find((n) => n && projects.some((p) => p.name === n)) || projects[0].name;
-    const noteHtml = (n, i) => `<div class="card note" style="margin:6px 0${i >= 5 ? ';opacity:.6' : ''}"><div class="row" style="margin:0 0 4px"><b style="color:${color(n.author)}">${esc(n.author)}</b><span class="st" style="margin-left:auto">#${n.id} · ${fmtTime(n.created_at)}</span></div><div class="d" style="color:var(--text);max-height:14em;overflow:auto">${esc(n.content)}</div></div>`;
-    openForm({ title: '📚 書櫃：交接筆記', okText: '關閉', fields: [{ key: 'notes', type: 'html', html: `<div class="tabbar" data-arctabs>${projects.map((p) => `<button type="button" data-arctab="${esc(p.name)}">📁 ${esc(p.title || p.name)}</button>`).join('')}</div><div data-arcbody style="height:56vh;overflow-y:auto;padding-right:4px"></div>` }], onSubmit: async () => {} });
-    const form = document.getElementById('dlgform');
-    const body = form.querySelector('[data-arcbody]');
-    async function show(name, limit = 5) {
-      cur = name; try { localStorage.setItem('hub.arcTab', name); } catch {}
-      form.querySelectorAll('[data-arctab]').forEach((b) => b.classList.toggle('on', b.dataset.arctab === name));
-      body.innerHTML = '<div class="muted">讀取中…</div>';
-      const notes = await api('GET', `/api/notes?project=${encodeURIComponent(name)}&limit=${limit + 1}`);
-      if (cur !== name) return; // another tab was clicked meanwhile
-      const more = notes.length > limit;
-      body.innerHTML = !notes.length ? '<div class="muted" style="padding:8px 0">這個專案還沒有交接筆記</div>'
-        : `<small style="color:var(--faint)">派工員在這個專案開新對話時，會讀最新的 5 則（下面前 5 則）；之後同一個對話只會再讀新寫的筆記。</small>${notes.slice(0, limit).map((n, i) => (i === 5 ? '<div class="flabel" style="margin-top:10px">更早的筆記（新對話不會讀到）</div>' : '') + noteHtml(n, i)).join('')}${more ? `<button type="button" class="wadd" data-arcmore="${limit + 20}">顯示更早的筆記</button>` : ''}`;
-    }
-    form.querySelector('[data-arctabs]').onclick = (e) => { const b = e.target.closest('[data-arctab]'); if (b) show(b.dataset.arctab).catch((err) => alert(err.message)); };
-    body.onclick = (e) => { const b = e.target.closest('[data-arcmore]'); if (b) show(cur, Number(b.dataset.arcmore)).catch((err) => alert(err.message)); };
-    await show(cur);
-  }
-
   // ---------- public ----------
   async function init() {
     const root = $root();
@@ -797,9 +927,10 @@ window.office = (() => {
     root.addEventListener('pointercancel', onUp);
     root.addEventListener('wheel', onWheel, { passive: false });
     api('GET', '/api/schedules').then((d) => { SCHED = Array.isArray(d) ? d : []; renderSoon(); }).catch(() => {}); // the schedule board
-    const [d, art] = await Promise.all([api('GET', '/api/base-layout').catch(() => null), loadArt()]);
+    const [d, art, sc] = await Promise.all([api('GET', '/api/base-layout').catch(() => null), loadArt(), loadScene()]);
     L = d && typeof d === 'object' ? d : {}; ART = art;
     root.classList.toggle('bpix', !!ART?.pixelated);
+    if (sc) { SCENE = sc; buildScene(); } // the painted scenery replaces the drawn one
     loaded = true;
     render(); fit();
     addEventListener('resize', relayoutSoon);
@@ -823,11 +954,16 @@ window.office = (() => {
     }
     if (['message', 'agents', 'projects', 'channels', 'roles'].includes(ev)) renderSoon();
   }
-  async function reloadArt() { // re-read art.json and every image (for trying out new art without reloading the page)
-    ART = await loadArt(); $root().classList.toggle('bpix', !!ART?.pixelated);
+  async function reloadArt() { // re-read art.json, scene.json and every image (for trying out new art without reloading the page)
+    [ART, SCENE] = await Promise.all([loadArt(), loadScene()]); $root().classList.toggle('bpix', !!ART?.pixelated);
+    buildScene();
     for (const st of chars.values()) st.look = null; // rebuild every figure
     render();
     return ART ? ART.name : '沒有素材，小人用 CSS 樣板';
+  }
+  function setPainted(on) { // the painted scenery on or off (this window only)
+    try { if (on) localStorage.removeItem('hub.officePaint'); else localStorage.setItem('hub.officePaint', '0'); } catch {}
+    return reloadArt();
   }
   function useArt(set) { // pick an art set folder under office-art/ ('' = office-art/art.json); remembered in this window
     try { if (set) localStorage.setItem('hub.officeArt', set); else localStorage.removeItem('hub.officeArt'); } catch {}
@@ -835,5 +971,42 @@ window.office = (() => {
   }
   setInterval(renderSoon, 30_000); // minutes on the tags, the schedule board
   const ownerOf = (rid) => (rid === 'boss' ? bossName() : rid?.startsWith('desk:') ? seatMap().get(+rid.slice(5))?.name || null : null); // who a desk belongs to (right-click menu)
-  return { init, render: renderSoon, relayout: relayoutSoon, onEvent, fit, focus, openRoom, ownerOf, setEditing, reset, reloadArt, useArt, get editing() { return editing; } };
+
+  // ---------- for the page: pick people out, find someone, where they sit, how they look ----------
+  function highlight(names) { // light up these members and fade the rest; null: everyone back to normal
+    const next = names ? new Set(names) : null;
+    if (!next && !hlSet) return;
+    hlSet = next;
+    for (const st of chars.values()) paint(st);
+  }
+  const flashPlate = { i: null, until: 0 };
+  function locate(name, { zoom = true } = {}) { // bring a member into view and flash them (or their desk when they're out); false if nowhere
+    if (!loaded) return false;
+    const st = chars.get(name), here = st && !st.leaving;
+    const di = deskOf(name), at = here ? [st.x, st.y] : bossName() === name ? BOSS_SEAT : di != null ? DESKS[di].seat : null;
+    if (!at) return false;
+    if (zoom || zoomed()) lookAt(at[0], at[1], zoom);
+    if (here) { st.found = Date.now() + 2400; paint(st); setTimeout(() => paint(st), 2500); }
+    else if (di != null) { flashPlate.i = di; flashPlate.until = Date.now() + 2400; updateScene(); setTimeout(renderSoon, 2500); }
+    return true;
+  }
+  function seatOf(name) { // { desk: number or null, boss, temp }
+    const a = agentOf(name);
+    if (!loaded || !a) return null;
+    return { desk: deskOf(name), boss: bossName() === name, temp: isTemp(a) };
+  }
+  const lookOptions = () => Object.entries(ART?.chars || {}).map(([k, c]) => ({ value: k, label: c.label || k }));
+  const getLook = (name) => L?.looks?.[name] || '';
+  // For the art tools: every group once (where its first one stands), its pieces relative to that spot, in the order made.
+  function groupsInfo() {
+    const out = {};
+    for (const p of PIECES) {
+      if (!p.g) continue;
+      const G = (out[p.g] ||= { key: p.g, a: p.a, pieces: [] });
+      if (G.a === p.a) G.pieces.push({ gi: p.gi, x: p.x - p.a[0], y: p.y - p.a[1], z: p.z, w: p.w, d: p.d, h: p.h, c: p.c, op: p.op || 1 });
+    }
+    return Object.values(out);
+  }
+  return { init, sceneSvg, groupsInfo, P, render: renderSoon, relayout: relayoutSoon, onEvent, fit, focus, openRoom, ownerOf, setEditing, reset, reloadArt, useArt, setPainted,
+    highlight, locate, seatOf, lookOptions, getLook, setLook, npcInfo, get editing() { return editing; }, get hasPaint() { return hasPaint; }, get painted() { return !!SCENE; } };
 })();

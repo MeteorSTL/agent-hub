@@ -113,3 +113,28 @@
 .bchar .bl.bt { background-color: var(--c); }
 .bchar .bl.bh { background-color: var(--h); }
 .bchar.bart .zz { left: auto; right: -6px; top: 30%; }
+
+/* the page picks people out (a status pill, the team list): the rest fade; a ring when you look for someone */
+.bchar.dimmed { opacity: .28; }
+.bchar.hl .btag b { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 50%, transparent), 0 2px 8px rgba(40, 30, 60, .3); }
+.bchar.found::before { content: ""; position: absolute; left: 50%; bottom: -8px; width: 70px; height: 35px; margin-left: -35px; border-radius: 50%; border: 3px solid var(--c); box-sizing: border-box; pointer-events: none; animation: bfound 1.1s ease-out 2; }
+@keyframes bfound { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+.oplate.found { animation: pfound .55s ease-in-out 4; }
+@keyframes pfound { 50% { background: #ffe58a; color: #3b3346; } }
+
+/* around the building: lawn, pavements and the street under it; trees, lamps and planters in front of it over it */
+.oenv { position: absolute; z-index: 0; pointer-events: none; overflow: visible; }
+.oenv.front { z-index: 5000; }
+.oenv .oglow { opacity: 0; transition: opacity .6s; }
+:root[data-theme="dark"] .oenv .oglow { opacity: 1; }
+
+/* painted scenery (office-art/scene/scene.json): the surroundings as one painting under the building, edges faded into
+   the colour round it; the night painting, if there is one, fades in over the day one */
+#office.painted { --office-bg: var(--paint-edge); }
+:root[data-theme="dark"] #office.painted { --office-bg: var(--paint-edge-night); }
+.opaint { position: absolute; z-index: 0; pointer-events: none; background: no-repeat 0 0 / 100% 100%;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 4%, #000 96%, transparent), linear-gradient(transparent, #000 5%, #000 95%, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+:is(.opaint, .oenv.ground).night { opacity: 0; transition: opacity .6s; }
+:root[data-theme="dark"] :is(.opaint, .oenv.ground).night { opacity: 1; }
+.op .hit polygon { fill-opacity: 0; } /* painted furniture: the box is only there to be clicked */

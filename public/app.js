@@ -749,7 +749,8 @@ function saveDraft() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDrafts, 400);
 }
 function restoreDraft() { $('#input').value = state.drafts[state.channel] || ''; autosize(); }
-function autosize() { const t = $('#input'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+// A hidden conversation measures 0: leave the height to CSS then, or the box stays a thin line once it opens.
+function autosize() { const t = $('#input'); t.style.height = 'auto'; t.style.height = t.scrollHeight ? t.scrollHeight + 'px' : ''; }
 function insertText(t) { // put text into the message box (opening the panel) and focus it
   setChat(true);
   const el = $('#input');

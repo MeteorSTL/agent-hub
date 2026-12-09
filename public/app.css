@@ -173,7 +173,7 @@ button.ptag:hover { filter: brightness(.95); }
 .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- conversation (right) ---------- */
-#chat { position: fixed; right: 12px; top: 68px; bottom: 86px; /* clear of the dock (62px tall, 12px off the edge) */ width: var(--chat-w, 440px); min-width: 340px; max-width: calc(100vw - 340px); z-index: 30; display: none; flex-direction: column; overflow: hidden; }
+#chat { position: fixed; right: 12px; top: 68px; bottom: 86px; /* the whole card, input included, stays clear of the dock (62px tall, 12px off the edge), also when the dock auto-hides */ width: var(--chat-w, 440px); min-width: 340px; max-width: calc(100vw - 340px); z-index: 30; display: none; flex-direction: column; overflow: hidden; }
 body.chat-open #chat { display: flex; }
 body.chat-wide #chat { width: min(900px, 64vw); }
 #chatgrip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 6; }
@@ -261,7 +261,7 @@ body.chat-resizing #office { pointer-events: none; }
 #composer { margin: 8px 12px 12px; position: relative; flex: none; }
 .inrow { background: var(--panel); border-radius: 14px; box-shadow: 0 0 0 1px var(--line) inset, 0 2px 8px rgba(0, 0, 0, .04); display: flex; align-items: flex-end; gap: 2px; padding: 5px; }
 #composer.drag .inrow { box-shadow: 0 0 0 2px var(--acc) inset; }
-.inrow textarea { flex: 1; background: transparent !important; border: 0; resize: none; padding: 7px 4px; max-height: 40vh; display: block; font-size: 14px; }
+.inrow textarea { flex: 1; background: transparent !important; border: 0; resize: none; padding: 7px 4px; min-height: 34px; max-height: 40vh; display: block; font-size: 14px; line-height: 20px; }
 #send { width: 34px; height: 34px; border-radius: 10px; background: var(--acc); color: #fff; font-size: 15px; flex: none; }
 #send:disabled { background: var(--hover2); color: var(--ink3); opacity: 1; }
 #attach { font-size: 18px; }
@@ -338,7 +338,6 @@ body.chat-resizing #office { pointer-events: none; }
   body.ah-roster #roster ~ #toasts { left: 24px; }
   body.ah-dock:not(.peek-dock):not(.sheet-open) #dockwrap { transform: translateY(calc(100% + 64px)); }
   body.ah-dock #toasts { bottom: 24px; }
-  body.ah-dock #chat { bottom: 12px; } /* the dock is away: the conversation takes the room (when it slides out it sits on top) */
   #edgeB { left: 50%; width: min(900px, 100vw); transform: translateX(-50%); } /* the bottom middle, where the dock comes out */
   body.ah-search:not(.peek-search) #hc { transform: translate(-50%, calc(-100% - 24px)); }
   body.peek-roster #edgeL i, body.peek-dock #edgeB i, body.sheet-open #edgeB i, body.peek-search #edgeT i { opacity: 0; }

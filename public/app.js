@@ -838,21 +838,27 @@ for (const [k, a] of Object.entries(AH)) {
     $(a.also).addEventListener('pointerleave', on(() => { if (peeking(k)) peek(k, false); }));
   }
 }
-// The dock comes out once the mouse is within DOCK_REACH of the bottom edge under it (not only on the last few
-// pixels), and goes away when the mouse moves up clear of it without ever touching it. Pointer moves, so nothing
-// covers the office there.
-const DOCK_REACH = 72;
+// Each hidden panel comes out once the mouse is within AH_REACH of its edge (not only on the last few pixels:
+// left edge for the team list, bottom middle for the dock, top middle for the search), and goes away when the
+// mouse moves clear of it without ever touching it. Read from pointer moves, so nothing covers the office there.
+const AH_REACH = 72;
+const AH_ZONE = { // near: close enough to bring it out; clear: far enough to send it away. r = the panel's box.
+  dock: { near: (x, y, r) => y >= innerHeight - AH_REACH && x >= r.left - 40 && x <= r.right + 40, clear: (x, y, r) => y < innerHeight - r.height - AH_REACH },
+  roster: { near: (x, y) => x <= AH_REACH && y >= 60, clear: (x, y, r) => x > r.width + AH_REACH },
+  search: { near: (x, y, r) => y <= AH_REACH && x >= r.left - 40 && x <= r.right + 40, clear: (x, y, r) => y > r.height + AH_REACH },
+};
+const ahWant = {};
 document.addEventListener('pointermove', (e) => {
-  if (!autoHide('dock') || e.pointerType === 'touch') return;
-  const r = $('#dock').getBoundingClientRect();
-  const under = e.clientX >= r.left - 40 && e.clientX <= r.right + 40;
-  const near = under && e.clientY >= innerHeight - DOCK_REACH;
-  const clear = e.clientY < innerHeight - r.height - DOCK_REACH && !$('#dock').contains(e.target);
-  if (near) { dockWant = 'out'; if (!peeking('dock')) peek('dock', true, 0); }
-  // going away waits a moment: start that wait once, so a stream of moves doesn't keep restarting it
-  else if (clear && peeking('dock') && dockWant !== 'away') { dockWant = 'away'; peek('dock', false); }
+  if (e.pointerType === 'touch') return;
+  for (const [k, z] of Object.entries(AH_ZONE)) {
+    if (!autoHide(k)) continue;
+    const panel = $(AH[k].panel), r = panel.getBoundingClientRect();
+    const over = panel.contains(e.target) || (AH[k].also && $(AH[k].also).contains(e.target));
+    if (z.near(e.clientX, e.clientY, r)) { ahWant[k] = 'out'; if (!peeking(k)) peek(k, true, 0); }
+    // going away waits a moment: start that wait once, so a stream of moves doesn't keep restarting it
+    else if (!over && z.clear(e.clientX, e.clientY, r) && peeking(k) && ahWant[k] !== 'away') { ahWant[k] = 'away'; peek(k, false); }
+  }
 }, { passive: true });
-let dockWant = null;
 const ahItems = () => [
   { icon: '⇤', label: '自動隱藏團隊列表', chk: autoHide('roster'), hint: '移到左邊緣才滑出', run: () => setAutoHide('roster', !autoHide('roster')) },
   { icon: '⤓', label: '自動隱藏工具列', chk: autoHide('dock'), hint: '移到下緣才滑出', run: () => setAutoHide('dock', !autoHide('dock')) },

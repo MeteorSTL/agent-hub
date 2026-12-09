@@ -173,7 +173,7 @@ button.ptag:hover { filter: brightness(.95); }
 .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- conversation (right) ---------- */
-#chat { position: fixed; right: 12px; top: 68px; bottom: 12px; width: var(--chat-w, 440px); min-width: 340px; max-width: calc(100vw - 340px); z-index: 30; display: none; flex-direction: column; overflow: hidden; }
+#chat { position: fixed; right: 12px; top: 68px; bottom: 86px; /* clear of the dock (62px tall, 12px off the edge) */ width: var(--chat-w, 440px); min-width: 340px; max-width: calc(100vw - 340px); z-index: 30; display: none; flex-direction: column; overflow: hidden; }
 body.chat-open #chat { display: flex; }
 body.chat-wide #chat { width: min(900px, 64vw); }
 #chatgrip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 6; }
@@ -308,9 +308,8 @@ body.chat-resizing #office { pointer-events: none; }
 .pfoot { display: flex; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; align-items: center; }
 
 /* ---------- dock (bottom middle) ---------- */
-#dockwrap { position: fixed; left: 268px; right: 464px; bottom: 12px; z-index: 31; display: flex; justify-content: center; pointer-events: none; }
-#roster.mini ~ #dockwrap { left: 88px; }
-body:not(.chat-open) #dockwrap { right: 12px; }
+/* always centred on the window, whatever the team list and the conversation do; the conversation stops above it */
+#dockwrap { position: fixed; left: 0; right: 0; bottom: 12px; z-index: 31; display: flex; justify-content: center; pointer-events: none; }
 #dock { pointer-events: auto; display: flex; align-items: center; gap: 2px; padding: 6px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .dk { width: 60px; height: 50px; border-radius: 13px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; position: relative; color: var(--ink2); flex: none; }
 .dk span { font-size: 19px; line-height: 1; }
@@ -336,10 +335,11 @@ body:not(.chat-open) #dockwrap { right: 12px; }
   #card { transition: left .26s cubic-bezier(.2, .8, .3, 1); }
   body.ah-roster:not(.peek-roster) #roster { transform: translateX(calc(-100% - 64px)); }
   body.ah-roster:not(.peek-roster) #roster ~ #card { left: 12px; }
-  body.ah-roster #roster ~ #dockwrap { left: 12px; }
   body.ah-roster #roster ~ #toasts { left: 24px; }
   body.ah-dock:not(.peek-dock):not(.sheet-open) #dockwrap { transform: translateY(calc(100% + 64px)); }
   body.ah-dock #toasts { bottom: 24px; }
+  body.ah-dock #chat { bottom: 12px; } /* the dock is away: the conversation takes the room (when it slides out it sits on top) */
+  #edgeB { left: 50%; width: min(900px, 100vw); transform: translateX(-50%); } /* the bottom middle, where the dock comes out */
   body.ah-search:not(.peek-search) #hc { transform: translate(-50%, calc(-100% - 24px)); }
   body.peek-roster #edgeL i, body.peek-dock #edgeB i, body.sheet-open #edgeB i, body.peek-search #edgeT i { opacity: 0; }
 }

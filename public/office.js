@@ -14,6 +14,9 @@ window.office = (() => {
   const W = 2 * PAD + (GW + GD) * T, H = OY + (GW + GD) * T / 2 + PAD;
   const P = (x, y, z = 0) => [OX + (x - y) * T, OY + (x + y) * T / 2 - z * T];
   const depth = (x, y) => Math.round((x + y) * 40) + 10; // z-index: nearer the viewer is higher
+  // a piece goes by its middle; one standing against a wall ("front") by the middle of its front, so a long one (the
+  // bookshelf) isn't put behind a pane of the glass wall at its back
+  const pieceDepth = (p) => depth(p.x + p.w / 2, p.y + (p.front ? p.d : p.d / 2));
   const DESK_COUNT = 10;
   const SCHED_CH = '排程'; // the schedules' own channel: the schedule board in the lobby opens it
   let SCHED = []; // the hub's schedules (GET /api/schedules, then the 'schedules' event)
@@ -36,13 +39,14 @@ window.office = (() => {
   // Furniture: boxes in tiles (x, y, w, d, h; z = how high it floats, e.g. a monitor on a desk). Each one is its own
   // element layered by depth, so people walk in front of and behind it. "walk" pieces don't block the way (chairs, stools).
   // The pieces of one thing (a desk with its partitions, chair and monitor) share a group. With painted furniture
-  // (art.json "furniture") a group is one painting cut into a layer per piece, so people still go in between.
+  // (art.json "furniture") a group is one painting cut into a layer per piece, so people still go in between. A group can
+  // come in variants (v): the same pieces painted differently, "<group>~<v>" in the scene's furniture (else the plain one).
   const PIECES = [];
-  let inGroup = null; // { g: the group's name, a: where this one stands (tiles), n: its pieces so far }
-  const group = (g, ax, ay) => { inGroup = g ? { g, a: [ax, ay], n: 0 } : null; };
+  let inGroup = null; // { g: the group's name, a: where this one stands (tiles), v: which variant, n: its pieces so far }
+  const group = (g, ax, ay, v) => { inGroup = g ? { g, a: [ax, ay], v, n: 0 } : null; };
   const add = (x, y, w, d, h, c, o = {}) => {
     const p = { x, y, w, d, h, c, z: 0, ...o };
-    if (inGroup) Object.assign(p, { g: inGroup.g, a: inGroup.a, gi: inGroup.n++ });
+    if (inGroup) Object.assign(p, { g: inGroup.g, a: inGroup.a, v: inGroup.v, gi: inGroup.n++ });
     PIECES.push(p); return p;
   };
   const GLASS = '#b9d6ea';
@@ -69,7 +73,7 @@ window.office = (() => {
     return { i, x, y, seat: [x + 1.5, y + 0.55] };
   });
   for (const d of DESKS) {
-    group('desk', d.x, d.y);
+    group('desk', d.x, d.y, d.i); // every desk has its own things on it
     add(d.x - 0.1, d.y - 0.2, 3.3, 0.15, 1.5, '#a9bccd');
     add(d.x - 0.3, d.y - 0.2, 0.15, 3.0, 1.5, '#a9bccd');
     add(d.x + 1.15, d.y + 0.2, 0.7, 0.7, 0.55, '#56585c', { walk: true });
@@ -82,7 +86,7 @@ window.office = (() => {
   for (const b of BEDS) { group('bed', b.at[0] - 0.7, 0.4); add(b.at[0] - 0.7, 0.4, 1.4, 3.4, 0.5, '#efe9f7', { rid: 'dorm' }); add(b.at[0] - 0.7, 0.4, 1.4, 0.7, 0.68, '#ffffff', { rid: 'dorm' }); }
   // the human's office: glass on two sides (door toward the desks), a bookshelf with the handoff notes, a big desk, a sofa
   glass(22, 7, 28, 7); glass(22, 7, 22, 9); glass(22, 10.8, 22, 18);
-  group('shelf', 22.5, 7.35); add(22.5, 7.35, 2.6, 0.6, 2.4, '#a6744f', { rid: 'arc' });
+  group('shelf', 22.5, 7.35); add(22.5, 7.35, 2.6, 0.6, 2.4, '#a6744f', { rid: 'arc', front: true });
   group('boss', 23.6, 9.4); add(25.2, 9.4, 0.9, 0.9, 0.75, '#3a3a3a', { walk: true });
   add(23.6, 10.7, 3.6, 1.8, 1.05, '#8a5a3c', { rid: 'boss' }); add(25, 12.1, 1.1, 0.15, 0.75, '#2f3338', { z: 1.05, rid: 'boss', mon: 'boss' });
   group('bsofa', 23.2, 13.7); add(23.2, 13.7, 4, 0.3, 1.1, '#c87d5e'); add(23.2, 14, 4, 1, 0.6, '#d68e70'); // facing you, the low table in front
@@ -224,7 +228,8 @@ window.office = (() => {
   // ---------- painted scenery: optional (public/office-art/scene/scene.json, made by art-src/scene/cut.py) ----------
   // { box: [x, y, w, h] (world px the surroundings paintings cover), day, night: those paintings, edge: { day, night }: the
   //   colour round their edges, ground: { day, night: { lawn, pave, road } }: the paintings' ground colours (the plain ground drawn round
-  //   it for windows wider than it), floors: { <zone>|work|wall: { src, span: tiles one copy covers } }: textures that repeat,
+  //   it for windows wider than it), front: { day, night }: what of the paintings stands in front of the building and reaches
+  //   over it on screen (the street lamps' tops), transparent elsewhere, same size and place, put over the building, floors: { <zone>|work|wall: { src, span: tiles one copy covers } }: textures that repeat,
   //   furniture: { <group>: [{ gi, src, at: [x, y], size: [w, h] }] }: a group's painting cut into a layer per piece, at: world
   //   px from where the group stands (P of its anchor) }. Paths are relative to office-art/. Whatever has no painting is
   //   drawn by the code as before. Off with localStorage 'hub.officePaint' = '0' (the office's right-click menu).
@@ -237,7 +242,8 @@ window.office = (() => {
     const url = (p) => (typeof p === 'string' && p ? new URL(p, location.origin + '/office-art/').href : null);
     const nums = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isFinite(+v)) ? a.map(Number) : null;
     const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : null);
-    const s = { box: nums(m.box, 4) || [-640, -291, 3584, 2016], day: url(m.day), night: url(m.night), edge: { day: hex(m.edge?.day), night: hex(m.edge?.night) }, floors: {}, furniture: {} };
+    const s = { box: nums(m.box, 4) || ENV_BOX, day: url(m.day), night: url(m.night), edge: { day: hex(m.edge?.day), night: hex(m.edge?.night) }, floors: {}, furniture: {} };
+    s.front = { day: s.day && url(m.front?.day), night: s.night && url(m.front?.night) };
     const ground = (g = {}, lawn) => ({ lawn: hex(g.lawn) || lawn, pave: hex(g.pave), road: hex(g.road) }); // the flat ground round a painting, in its colours
     s.ground = { day: ground(m.ground?.day, s.edge.day), night: ground(m.ground?.night, s.edge.night) };
     for (const [k, f] of Object.entries(m.floors || {})) if (url(f?.src) && +f.span > 0) s.floors[k] = { src: url(f.src), span: +f.span };
@@ -411,25 +417,44 @@ window.office = (() => {
     return s + poly(q(a - 0.18, b + 0.18, z0 - 0.17, z0 - 0.1), '#f1ece2') + poly(q(a - 0.18, b + 0.18, z0 - 0.1, z0 - 0.07), '#c9c1b3');
   }
 
-  // ---------- around the building: the plot it stands on ----------
-  // Flat ground (lawn, pavements, the street) and whatever stands behind the back walls go under the building; trees,
-  // lamps and planters in front of it go over it. None of those reaches into a room, so they never hide a person.
+  // ---------- around the building: a park ----------
+  // Flat ground (the lawn, the paths, the pond) and whatever stands behind the back walls go under the building; what
+  // stands in front of it (trees, lamps, benches, the vending machines, the pavilion) goes over it. Nothing in front reaches
+  // up over the building on screen: a thing h tiles tall stands at y >= GD + h in front, or x >= GW + h to the right.
+  // The pavilion and the vending machines are named here so something can happen there later.
   const ENV = [-1700, -1000, 5700, 3600]; // the part of the world (px) the surroundings are drawn for: x, y, w, h
-  const TREES = [[-3.2, 2.5, 1.15], [-3.6, 8.6, 1], [-3, 14.2, 1.25], [4.5, -3.2, 1.1], [11.2, -3.6, 1.3], [18.6, -3.1, 1], [25.2, -3.4, 1.2],
-    [32.4, 2.6, 1.2], [35, 8.4, 1], [32.6, 14.6, 1.3], [-5.5, 31, 1.1], [5.5, 31.4, 1.25], [15.5, 31, 1], [25.5, 31.4, 1.3], [35.5, 31, 1.1]]; // x, y, size
-  const LAMPS = [[-3.5, 20.7], [10, 20.7], [24, 20.7], [30.6, 9]];
-  const PLANTERS = [[8, 18.5, 3.2, 0.6], [13.5, 18.5, 3.2, 0.6], [19, 18.5, 3.2, 0.6], [28.5, 2, 0.6, 3.6], [28.5, 12.5, 0.6, 3.6]]; // x, y, w, d
+  const ENV_BOX = [-640, -291, 3584, 2016]; // what the surroundings paintings cover (scene.json's box says, else this)
+  const TREES = [[-3.2, 2.5, 1.15], [-3.6, 8.6, 1], [-3, 14.2, 1.25], [-6, -2, 1.2], [4.5, -3.2, 1.1], [11.2, -3.6, 1.3], [18.6, -3.1, 1], [25.2, -3.4, 1.2],
+    [33.4, -2.4, 1.1], [34, 3, 1.2], [35.6, 9.4, 1], [34.2, 15.8, 1.3], [36.5, 20.5, 1.1], [-6.4, 25.6, 1.1], [0.6, 27.2, 1.25], [-2.6, 31, 1.1],
+    [3.4, 32.2, 1], [9.4, 35, 1.2], [19.4, 33, 1.3], [24.6, 30, 1.1], [28.8, 26.6, 1.2], [33.2, 25, 1]]; // x, y, size
+  const LAMPS = [[-1.2, 21.9], [9.9, 21.7], [16.6, 22.4], [24.6, 23.6], [31.6, 4], [31.6, 13], [13.4, 31.8]];
+  const PLANTERS = [[10.6, 18.5, 3.2, 0.6], [15.6, 18.5, 3.2, 0.6], [20.6, 18.5, 3.2, 0.6], [28.5, 2, 0.6, 3.6], [28.5, 12.5, 0.6, 3.6]]; // x, y, w, d
+  const POND = { x: 10.6, y: 26.6, rx: 4.6, ry: 3 }; // an oval, a little uneven
+  const PAVILION = { x: 14.8, y: 25.1, w: 3, d: 3, h: 3.7 }; // a wooden pavilion standing half over the pond's east end
+  const VENDING = [{ x: 6.3, y: 20, c: '#d65a4f' }, { x: 7.35, y: 20, c: '#4d82c4' }]; // 0.95 x 0.7 tiles, 1.9 tall, facing +y
+  const BENCHES = [[10.4, 21, 'y'], [-6.2, 21.4, 'y'], [31.2, 7.6, 'x']]; // x, y, which way you face sitting on it
+  const FLOWERS = [[33.2, 21.2, 1.4]]; // a round flower bed: x, y, radius
+  const PLAZA = [2.2, 18.45, 9.4, 22.2]; // paved, in front of the door: x0, y0, x1, y1
+  const PATHS = [ // in tiles: an svg path and its width
+    ['M4 18.4 C4 21 4.6 22.4 6.4 23.3', 1.5], // from the door down to the pond
+    [`M${10.6 - 6.4} 26.6 A6.4 4.4 0 1 0 ${10.6 + 6.4} 26.6 A6.4 4.4 0 1 0 ${10.6 - 6.4} 26.6`, 1.3], // round the pond
+    ['M17.8 26.6 C21.4 26.6 25.6 25 30.2 21.2', 1.4], // from the pavilion to the side of the building
+    ['M30.2 -4 L30.2 21.2', 1.5], // along the building's right side
+    ['M3 20.8 C1 21 -1.2 21.6 -3.4 22.2 S-9 23.4 -15 23.6', 1.2], // past a bench and a lamp, off to the left
+  ];
   const area = (x0, y0, x1, y1, c, z = GZ, extra = '') => poly([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], c, extra);
-  const FAR = 70; // how far the lawn and the street go, in tiles
-  function treeSvg([x, y, s]) {
+  const flat = (inner, z = GZ) => `<g transform="matrix(${T} ${T / 2} ${-T} ${T / 2} ${OX} ${OY - z * T})">${inner}</g>`; // draw on the ground in tiles
+  const FAR = 70; // how far the lawn goes, in tiles
+  function treeSvg([x, y, s], shadow = true) {
     const [gx, gy] = P(x, y, GZ), [cx, cy] = P(x, y, GZ + 1.25 * s + 0.8 * s), r = 50 * s;
-    return `<ellipse cx="${gx}" cy="${gy}" rx="${56 * s}" ry="${28 * s}" fill="#2c3a22" fill-opacity=".16"/>`
+    return (shadow ? `<ellipse cx="${gx}" cy="${gy}" rx="${56 * s}" ry="${28 * s}" fill="#2c3a22" fill-opacity=".16"/>` : '')
       + boxSvg({ x: x - 0.14, y: y - 0.14, w: 0.28, d: 0.28, h: 1.3 * s, z: GZ, c: '#8b6b4d' })
       + `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#6f9f5c"/><circle cx="${cx - r * 0.22}" cy="${cy - r * 0.26}" r="${r * 0.66}" fill="#8cbc74"/>`;
   }
-  function lampSvg([x, y]) {
+  function lampSvg([x, y]) { // a park lamp: a dark post and a lantern
     const [hx, hy] = P(x, y, GZ + 2.45);
-    return boxSvg({ x: x - 0.06, y: y - 0.06, w: 0.12, d: 0.12, h: 2.3, z: GZ, c: '#5f636a' }) + boxSvg({ x: x - 0.17, y: y - 0.17, w: 0.34, d: 0.34, h: 0.18, z: GZ + 2.3, c: '#4c5057' })
+    return boxSvg({ x: x - 0.06, y: y - 0.06, w: 0.12, d: 0.12, h: 2.2, z: GZ, c: '#4f5359' }) + boxSvg({ x: x - 0.16, y: y - 0.16, w: 0.32, d: 0.32, h: 0.34, z: GZ + 2.2, c: '#f3e6b8' })
+      + boxSvg({ x: x - 0.2, y: y - 0.2, w: 0.4, d: 0.4, h: 0.06, z: GZ + 2.54, c: '#43474d' })
       + `<circle class="oglow" cx="${hx}" cy="${hy + 16}" r="70" fill="url(#oglow)"/><circle cx="${hx}" cy="${hy + 9}" r="5" fill="#fff4cc"/>`;
   }
   function planterSvg([x, y, w, d]) {
@@ -437,30 +462,92 @@ window.office = (() => {
     for (let i = 0.35; i < Math.max(w, d) - 0.2; i += 0.55) { const [fx, fy] = P(w > d ? x + i : x + w / 2, w > d ? y + d / 2 : y + i, GZ + 0.5); s += `<circle cx="${fx}" cy="${fy}" r="5" fill="${['#f2b6c6', '#fff1a8', '#f7c9a0'][Math.round(i * 2) % 3]}"/>`; }
     return s;
   }
+  function benchSvg([x, y, face]) { // a wooden park bench: the seat, and the backrest on the side you don't face
+    const c = '#b07a4f';
+    if (face === 'x') return boxSvg({ x, y, w: 0.1, d: 1.4, h: 0.85, z: GZ, c }) + boxSvg({ x: x + 0.1, y, w: 0.45, d: 1.4, h: 0.42, z: GZ, c });
+    return boxSvg({ x, y, w: 1.4, d: 0.1, h: 0.85, z: GZ, c }) + boxSvg({ x, y: y + 0.1, w: 1.4, d: 0.45, h: 0.42, z: GZ, c });
+  }
+  function vendingSvg({ x, y, c }) { // a drinks machine: its front (toward +y) a lit window of bottles, the slot below
+    const w = 0.95, d = 0.7, h = 1.9, fy = y + d, q = (x0, x1, z0, z1, f) => poly([[x0, fy, z0], [x1, fy, z0], [x1, fy, z1], [x0, fy, z1]], f);
+    let s = boxSvg({ x, y, w, d, h, z: GZ, c }) + q(x + 0.08, x + w - 0.08, GZ + 0.85, GZ + 1.7, '#eef6fb');
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) {
+      const bx = x + 0.13 + k * 0.15, bz = GZ + 0.92 + r * 0.27;
+      s += q(bx, bx + 0.09, bz, bz + 0.17, ['#e0574c', '#f2b13c', '#5aa469', '#4b86c9', '#f4f1e8'][(k + r * 2) % 5]);
+    }
+    return s + q(x + 0.08, x + w - 0.08, GZ + 1.74, GZ + 1.84, '#fff4cc') + q(x + 0.62, x + 0.8, GZ + 0.55, GZ + 0.75, '#3a3f47') + q(x + 0.12, x + w - 0.12, GZ + 0.12, GZ + 0.32, '#2b2f36');
+  }
+  function pavilionSvg({ x, y, w, d, h }) { // a wooden deck, four posts, benches along two sides, a shingled pyramid roof
+    const z = GZ, post = '#8a5a3a', o = 0.35, top = z + 2.55, A = [x + w / 2, y + d / 2, z + h];
+    const B = [[x - o, y - o, top], [x + w + o, y - o, top], [x + w + o, y + d + o, top], [x - o, y + d + o, top]];
+    const posts = [[x + 0.15, y + 0.15], [x + w - 0.33, y + 0.15], [x + 0.15, y + d - 0.33], [x + w - 0.33, y + d - 0.33]].map(([px, py]) => ({ x: px, y: py, w: 0.18, d: 0.18, h: 2.3, z: z + 0.25, c: post }));
+    let s = boxSvg({ x, y, w, d, h: 0.25, z, c: '#c39a6b' });
+    s += boxSvg(posts[0]) + boxSvg(posts[1]) + boxSvg(posts[2]);
+    s += boxSvg({ x: x + 0.3, y: y + 0.3, w: w - 0.6, d: 0.35, h: 0.42, z: z + 0.25, c: '#a8774c' }) + boxSvg({ x: x + 0.3, y: y + 0.65, w: 0.35, d: d - 0.95, h: 0.42, z: z + 0.25, c: '#a8774c' });
+    s += boxSvg(posts[3]);
+    s += poly([B[0], B[1], A], shade('#7a5444', 1.12)) + poly([B[0], B[3], A], shade('#7a5444', 1.05)); // the far slopes
+    s += poly([B[3], B[2], A], shade('#7a5444', 0.9)) + poly([B[1], B[2], A], shade('#7a5444', 0.76)); // the near ones
+    const [ax, ay] = P(...A);
+    return s + `<circle cx="${ax}" cy="${ay - 4}" r="5" fill="#c9a24a"/>`;
+  }
+  function pondInner() { // in tiles (inside flat()): the water, a darker deep middle, a stone rim, lily pads
+    const pt = (k, f = 1) => { const t = (k / 64) * 2 * Math.PI, r = f * (1 + 0.06 * Math.sin(3 * t + 1) + 0.04 * Math.sin(5 * t + 2));
+      return `${(POND.x + POND.rx * r * Math.cos(t)).toFixed(3)},${(POND.y + POND.ry * r * Math.sin(t)).toFixed(3)}`; };
+    const ring = (f) => Array.from({ length: 64 }, (_, k) => pt(k, f)).join(' ');
+    let s = `<polygon points="${ring(1.06)}" fill="#cfc6b2"/><polygon points="${ring(1)}" fill="#8ccbdc"/><polygon points="${ring(0.6)}" fill="#74b6cc"/>`;
+    for (const [dx, dy, r] of [[-2.6, 0.9, 0.36], [-2.1, 1.4, 0.26], [1.8, -1.5, 0.32], [2.4, 1.2, 0.3], [-0.6, -1.9, 0.24]])
+      s += `<circle cx="${POND.x + dx}" cy="${POND.y + dy}" r="${r}" fill="#79ad5e"/>`;
+    return s;
+  }
+  function pathsInner(edge, fill, paving = '#ddd3c2') { // in tiles: the paths (a darker kerb under each) and the paved plaza by the door
+    const [x0, y0, x1, y1] = PLAZA;
+    let s = `<rect x="${x0 - 0.08}" y="${y0}" width="${x1 - x0 + 0.16}" height="${y1 - y0 + 0.08}" rx="1.2" fill="${edge}"/>`;
+    for (const [d, w] of PATHS) s += `<path d="${d}" fill="none" stroke="${edge}" stroke-width="${w + 0.16}" stroke-linecap="round"/>`;
+    for (const [d, w] of PATHS) s += `<path d="${d}" fill="none" stroke="${fill}" stroke-width="${w}" stroke-linecap="round"/>`;
+    return s + `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="1.1" fill="${paving}"/>`;
+  }
+  const isBack = (t) => t[1] < GD && (t[0] < 0 || t[1] < 0); // a tree behind the back walls: under the building
+  // The flat part: the lawn, the paths and the plaza, the pond, the flower bed's soil, the step to the door. paint (for the art
+  // tools): fills to use instead of the plain colours (lawn, path, kerb, plaza: e.g. url(#…) of patterns in tiles, given in
+  // defs), and pond: false to leave the pond out (painted on its own).
+  function parkGround(paint = {}) {
+    const { lawn = '#cfe0b3', path = '#e6d8bd', kerb = '#cdbd9c', plaza = '#ddd3c2', defs = '', pond = true } = paint;
+    return defs + flat(`<rect x="${-FAR}" y="${-FAR}" width="${2 * FAR + GW}" height="${2 * FAR + GD}" fill="${lawn}"/>`
+      + pathsInner(kerb, path, plaza) + (pond ? pondInner() : '') + FLOWERS.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r + 0.12}" fill="#b49c80"/><circle cx="${x}" cy="${y}" r="${r}" fill="#7fae66"/>`).join(''))
+      + boxSvg({ x: 3, y: 18, w: 2, d: 0.45, h: 0.15, z: GZ, c: '#d9d2c4' });
+  }
+  function flowersSvg([x, y, r]) { // a round bed: its soil rim, leafy clumps back to front, a blossom or two on each
+    const [cx, cy] = P(x, y, GZ), k = Math.SQRT2 * T, C = ['#f2b6c6', '#fff1a8', '#f7c9a0', '#e98fa6', '#fbe3a1', '#ffffff'];
+    const clumps = [[-0.5, -0.3], [0.4, -0.5], [0.6, 0.4], [-0.3, 0.6], [0, 0], [-0.7, 0.25], [0.15, 0.75], [0.75, -0.05], [-0.15, -0.7], [-0.6, -0.65], [0.55, 0.8]]
+      .filter(([dx, dy]) => dx * dx + dy * dy < 1).sort((a, b) => a[0] + a[1] - b[0] - b[1]);
+    return `<ellipse cx="${cx}" cy="${cy}" rx="${(r + 0.12) * k}" ry="${(r + 0.12) * k / 2}" fill="#b49c80"/><ellipse cx="${cx}" cy="${cy}" rx="${r * k}" ry="${r * k / 2}" fill="#7fae66"/>`
+      + clumps.map(([dx, dy], i) => {
+        const [fx, fy] = P(x + dx * r * 0.8, y + dy * r * 0.8, GZ + 0.2);
+        return `<ellipse cx="${fx}" cy="${fy - 4}" rx="31" ry="20" fill="${i % 2 ? '#5f9a52' : '#6fae5c'}"/><circle cx="${fx - 8}" cy="${fy - 10}" r="${8 + (i % 3)}" fill="${C[i % C.length]}"/>`
+          + (i % 3 ? `<circle cx="${fx + 11}" cy="${fy - 4}" r="7" fill="${C[(i + 2) % C.length]}"/>` : '');
+      }).join('');
+  }
+  // Everything standing in the park, back to front: what it is (kind; things of one kind look alike), where it stands, its
+  // size (trees), whether it is behind the building (back), and its svg (shadow: the trees' round shadows on the ground).
+  function parkThings(shadow = true) {
+    const V = VENDING[0], last = VENDING[VENDING.length - 1];
+    return [
+      ...TREES.map((t, i) => ({ kind: 'tree', i, at: [t[0], t[1]], s: t[2], back: isBack(t), d: t[0] + t[1], svg: treeSvg(t, shadow) })),
+      ...LAMPS.map((l) => ({ kind: 'lamp', at: l, d: l[0] + l[1], svg: lampSvg(l) })),
+      ...PLANTERS.map((p) => ({ kind: p[2] > p[3] ? 'planter-x' : 'planter-y', at: [p[0], p[1]], d: p[0] + p[1] + (p[2] + p[3]) / 2, svg: planterSvg(p) })),
+      ...BENCHES.map((b) => ({ kind: 'bench-' + b[2], at: [b[0], b[1]], d: b[0] + b[1] + 0.9, svg: benchSvg(b) })),
+      { kind: 'vending', at: [V.x, V.y], d: V.x + V.y + 0.8, svg: VENDING.map(vendingSvg).join(''), foot: [V.x, V.y, last.x + 0.95 - V.x, 0.7] },
+      { kind: 'pavilion', at: [PAVILION.x, PAVILION.y], d: PAVILION.x + PAVILION.y + 3, svg: pavilionSvg(PAVILION), foot: [PAVILION.x, PAVILION.y, PAVILION.w, PAVILION.d] },
+      ...FLOWERS.map((f) => ({ kind: 'flowers', at: [f[0], f[1]], d: f[0] + f[1], svg: flowersSvg(f) })),
+    ].sort((p, q) => p.d - q.d);
+  }
   function envBackInner() {
-    let s = GLOW_DEF + area(-FAR, -FAR, FAR + GW, FAR + GD, '#cfe0b3'); // the lawn
-    s += area(-FAR, 18, FAR + GW, 21, '#e7e2d6') + area(-FAR, 21, FAR + GW, 21.25, '#cbc4b5'); // the pavement in front, its kerb
-    s += area(-FAR, 21.25, FAR + GW, 26.25, '#8c9098'); // the street
-    for (let x = -FAR; x < FAR + GW; x += 3) s += area(x, 23.65, x + 1.6, 23.85, '#f4f1e8', GZ + 0.005);
-    for (let x = 2.6; x < 5.6; x += 0.5) s += area(x, 21.6, x + 0.28, 25.9, '#f4f1e8', GZ + 0.006); // the crossing by the door
-    s += area(-FAR, 26.25, FAR + GW, 26.5, '#cbc4b5') + area(-FAR, 26.5, FAR + GW, 29, '#e7e2d6'); // the far kerb and pavement
-    s += area(GW, -FAR, GW + 2.6, 18, '#e7e2d6'); // a path along the side of the building
-    s += boxSvg({ x: 3, y: 18, w: 2, d: 0.45, h: 0.15, z: GZ, c: '#d9d2c4' }); // the step up to the door
-    for (const t of TREES) if (t[0] < 0 || t[1] < 0) s += treeSvg(t); // behind the back walls: their crowns show over the top
-    return s;
+    return GLOW_DEF + parkGround() + parkThings().filter((t) => t.back).map((t) => t.svg).join(''); // trees behind the back walls: their crowns show over the top
   }
-  function envFrontInner() {
-    let s = '';
-    for (const p of PLANTERS) s += planterSvg(p);
-    for (const l of LAMPS) s += lampSvg(l);
-    for (const t of TREES) if (t[0] >= 0 && t[1] >= 0) s += treeSvg(t);
-    return s;
+  function envFrontInner() { // everything standing in front of the building
+    return parkThings().filter((t) => !t.back).map((t) => t.svg).join('');
   }
-  function groundInner({ lawn, pave, road } = {}) { // under the painted surroundings: the same ground, flat
-    lawn ||= '#cfe0b3'; pave ||= '#e7e2d6'; road ||= '#8c9098';
-    let s = area(-FAR, -FAR, FAR + GW, FAR + GD, lawn) + area(-FAR, 18, FAR + GW, 21.25, pave) + area(-FAR, 21.25, FAR + GW, 26.25, road);
-    for (let x = -FAR; x < FAR + GW; x += 3) s += area(x, 23.65, x + 1.6, 23.85, '#f4f1e8', GZ + 0.005);
-    return s + area(-FAR, 26.25, FAR + GW, 29, pave) + area(GW, -FAR, GW + 2.6, 18, pave);
+  function groundInner({ lawn } = {}) { // under the painted surroundings (seen only past its edge): plain lawn
+    return area(-FAR, -FAR, FAR + GW, FAR + GD, lawn || '#cfe0b3');
   }
   const GLOW_DEF = '<defs><radialGradient id="oglow"><stop offset="0" stop-color="#ffe7a3" stop-opacity=".75"/><stop offset="1" stop-color="#ffe7a3" stop-opacity="0"/></radialGradient></defs>';
   function glowInner(ground) { // over the painted surroundings: only the street lamps' light (seen at night), round the head and,
@@ -471,28 +558,27 @@ window.office = (() => {
     }).join('');
   }
   function pieceInner(p) { // a piece of furniture: its layer of the group's painting, else a box drawn by the code
-    const art = p.g && SCENE?.furniture?.[p.g];
+    const art = p.g && ((p.v != null && SCENE?.furniture?.[`${p.g}~${p.v}`]) || SCENE?.furniture?.[p.g]);
     if (!art) return boxSvg(p);
     const l = art.find((x) => x.gi === p.gi), [ax, ay] = P(p.a[0], p.a[1]);
     return (l ? `<image href="${esc(l.src)}" x="${(ax + l.at[0]).toFixed(2)}" y="${(ay + l.at[1]).toFixed(2)}" width="${l.size[0]}" height="${l.size[1]}" preserveAspectRatio="none"/>` : '')
       + (p.rid ? `<g class="hit">${boxSvg(p)}</g>` : ''); // the box, unseen: still what you click
   }
   const svgAt = (cls, [x, y, w, h], inner, style = '') => `<svg class="${cls}" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}" style="left:${x}px;top:${y}px${style}">${inner}</svg>`;
-  const flLabel = (x, y, text, cls = '') => { const [sx, sy] = P(x, y); return `<div class="ofl ${cls}" style="left:${sx}px;top:${sy}px">${esc(text)}</div>`; };
   function buildScene() {
     const S = SCENE, root = $root(), [bx, by, bw, bh] = S?.box || [];
     const painting = (src, cls) => `<div class="opaint${cls}" style="left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;background-image:${cu(src)}"></div>`;
     let h = !S?.day ? svgAt('oenv', ENV, envBackInner()) : svgAt('oenv ground', ENV, groundInner(S.ground.day)) + painting(S.day, '')
       + (S.night ? svgAt('oenv ground night', ENV, groundInner(S.ground.night)) + painting(S.night, ' night') : ''); // the night ones fade in over the day ones
     h += svgAt('ofloor', [0, 0, W, H], floorInner());
-    h += flLabel(0.7, 7.9, '茶水休息區') + flLabel(0.7, 16.5, '大廳') + flLabel(8.4, 16.5, '工位區') + flLabel(22.5, 6.1, '休息艙') + flLabel(22.5, 17, '辦公室', 'boss');
     PIECES.forEach((p, n) => {
-      const cx = p.x + p.w / 2, cy = p.y + p.d / 2;
-      h += `<svg class="op${p.mon != null ? ' mon' : ''}" data-n="${n}"${p.rid ? ` data-rid="${p.rid}"` : ''}${p.mon != null ? ` data-mon="${p.mon}"` : ''} style="z-index:${depth(cx, cy)}${p.op ? `;opacity:${p.op}` : ''}">${pieceInner(p)}${p.mon != null ? `<circle class="led" cx="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[0]}" cy="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[1]}" r="2.6"/>` : ''}</svg>`;
+      h += `<svg class="op${p.mon != null ? ' mon' : ''}" data-n="${n}"${p.rid ? ` data-rid="${p.rid}"` : ''}${p.mon != null ? ` data-mon="${p.mon}"` : ''} style="z-index:${pieceDepth(p)}${p.op ? `;opacity:${p.op}` : ''}">${pieceInner(p)}${p.mon != null ? `<circle class="led" cx="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[0]}" cy="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[1]}" r="2.6"/>` : ''}</svg>`;
     });
     // nameplates on the partition behind each chair (the desk fronts are hidden by the next row's partitions)
     for (const d of DESKS) { const [sx, sy] = P(d.x + 0.3, d.y - 0.04, 1.42); h += `<div class="oplate" data-rid="desk:${d.i}" data-plate="${d.i}" style="left:${sx}px;top:${sy}px;width:${2.4 * T}px;height:${0.42 * T}px;z-index:${depth(...d.seat) + 1}"></div>`; } // over the chair's back, under whoever sits there
     for (const b of BOARDS) { const [sx, sy] = P(0.22, b.y0, b.z); h += `<div class="${b.cls}" data-rid="${b.rid}" style="left:${sx}px;top:${sy}px;width:${(b.y0 - b.y1) * T}px;height:${b.h * T}px;z-index:${depth(0.2, (b.y0 + b.y1) / 2)}"></div>`; }
+    if (S?.front.day) h += painting(S.front.day, S.front.night ? ' front dayonly' : ' front'); // the lamps' tops, over the building
+    if (S?.front.night) h += painting(S.front.night, ' front night');
     h += S?.day ? svgAt('oenv front glow', ENV, glowInner(!S.night)) : svgAt('oenv front', ENV, envFrontInner());
     scene.innerHTML = h;
     // round the paintings: their edge colour (the night one dimmed like the rest, unless there is a night painting)
@@ -503,14 +589,15 @@ window.office = (() => {
   }
   // The whole still picture (surroundings, building, furniture; no people, nameplates or labels) as one svg: the
   // drawing a painter works over. box: the part of the world (px) to draw, [x, y, w, h]; size: the image's pixel width.
-  function sceneSvg({ box = [-640, -291, 3584, 2016], size = box[2], building = true } = {}) {
+  // standing: false leaves out everything standing outside (the ground alone, with the lot), for painting the ground by itself
+  function sceneSvg({ box = ENV_BOX, size = box[2], building = true, standing = true, paint } = {}) {
     const [x, y, w, h] = box, k = size / w;
     if (!building) { // the surroundings alone: where the building goes is left as a plain beige lot
       const lot = poly([[-0.4, -0.4, GZ], [GW + 0.2, -0.4, GZ], [GW + 0.2, GD + 0.2, GZ], [-0.4, GD + 0.2, GZ]], '#e9dfcf');
       return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(size)}" height="${Math.round(h * k)}" viewBox="${x} ${y} ${w} ${h}">`
-        + `<style>.oglow { display: none; }</style><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#cfe0b3"/>${envBackInner()}${lot}${envFrontInner()}</svg>`;
+        + `<style>.oglow { display: none; }</style><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#cfe0b3"/>${standing ? envBackInner() : parkGround(paint)}${lot}${standing ? envFrontInner() : ''}</svg>`;
     }
-    const parts = PIECES.map((p) => ({ d: depth(p.x + p.w / 2, p.y + p.d / 2), s: `<g${p.op ? ` opacity="${p.op}"` : ''}>${boxSvg(p)}</g>` }));
+    const parts = PIECES.map((p) => ({ d: pieceDepth(p), s: `<g${p.op ? ` opacity="${p.op}"` : ''}>${boxSvg(p)}</g>` }));
     for (const b of BOARDS) { // the lobby screen and the schedule board: plain panels on the wall (the page writes on them)
       const q = [[0.04, b.y0, b.z], [0.04, b.y1, b.z], [0.04, b.y1, b.z - b.h], [0.04, b.y0, b.z - b.h]];
       parts.push({ d: depth(0.2, (b.y0 + b.y1) / 2), s: poly(q, b.cls === 'oscreen' ? '#2a2f37' : '#f3eee2', ` stroke="${b.cls === 'oscreen' ? '#3a3f47' : '#b08a62'}" stroke-width="6"`) });
@@ -538,7 +625,6 @@ window.office = (() => {
       const m = el.dataset.mon, s = m === 'boss' ? (boss && { name: boss }) : seats.get(+m), a = s && byName.get(s.name);
       el.classList.toggle('on', !!a && (kindOf(a) === 'work' || (a.kind === 'human' && kindOf(a) !== 'off')));
     }
-    const bl = scene.querySelector('.ofl.boss'); if (bl) bl.textContent = boss ? `${boss}的辦公室` : '辦公室';
     const all = people(), line = all.find((a) => a.working);
     const stat = (v, label) => `<div><b>${v}</b><span>${label}</span></div>`;
     const scr = scene.querySelector('.oscreen');
@@ -781,10 +867,12 @@ window.office = (() => {
     return { x: 0, y: top, w: Math.max(200, innerWidth), h: Math.max(100, bottom - top) };
   }
   const zoomed = () => view.k > minK * 1.01;
-  function clamp() { // keep the floor covering the area while zoomed; centred when it is smaller
-    const a = visibleArea(), w = W * view.k, h = H * view.k;
-    view.x = w <= a.w ? a.x + (a.w - w) / 2 : Math.min(a.x, Math.max(a.x + a.w - w, view.x));
-    view.y = h <= a.h ? a.y + (a.h - h) / 2 : Math.min(a.y, Math.max(a.y + a.h - h, view.y));
+  function clamp() { // the overview: the floor centred. Zoomed in, you can look round the whole park outside (the painting's box), not
+    // past it; along a side where that is smaller than the area, the floor stays centred
+    const a = visibleArea(), k = view.k, [bx, by, bw, bh] = zoomed() ? (SCENE?.box || ENV_BOX) : [0, 0, W, H];
+    const fit = (v, lo, span, start, size, own) => span * k <= size ? start + (size - own * k) / 2 : Math.min(start - lo * k, Math.max(start + size - (lo + span) * k, v));
+    view.x = fit(view.x, bx, bw, a.x, a.w, W);
+    view.y = fit(view.y, by, bh, a.y, a.h, H);
     $root().classList.toggle('zoomed', zoomed());
   }
   function relayout() { const a = visibleArea(); if (a.w < 100 || a.h < 100) return false; minK = Math.min(a.w / W, a.h / H); return true; }
@@ -1007,6 +1095,7 @@ window.office = (() => {
     }
     return Object.values(out);
   }
-  return { init, sceneSvg, groupsInfo, P, render: renderSoon, relayout: relayoutSoon, onEvent, fit, focus, openRoom, ownerOf, setEditing, reset, reloadArt, useArt, setPainted,
+  const parkPond = () => ({ at: [POND.x, POND.y], svg: flat(pondInner()) }); // the pond alone, for the art tools
+  return { init, sceneSvg, groupsInfo, parkThings, parkPond, P, render: renderSoon, relayout: relayoutSoon, onEvent, fit, focus, openRoom, ownerOf, setEditing, reset, reloadArt, useArt, setPainted,
     highlight, locate, seatOf, lookOptions, getLook, setLook, npcInfo, get editing() { return editing; }, get hasPaint() { return hasPaint; }, get painted() { return !!SCENE; } };
 })();

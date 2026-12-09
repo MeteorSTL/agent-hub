@@ -9,20 +9,21 @@
 
 有 `public/office-art/scene/scene.json` 時，辦公室會用這些畫；沒有的部分照舊由程式畫，所以可以一組一組補上。
 
-- **外面**：`day`（白天）、`night`（夜晚，可省略）是一整張 16:9 的畫，蓋住世界座標 `box` 這一塊（預設 `[-640, -291, 3584, 2016]`，x、y、寬、高，world px），放在整棟建築下面；建築、地板、牆和人都由程式疊在上面。畫的四邊會淡出成 `edge.day`／`edge.night` 的顏色（辦公室的底色）。沒有夜晚的畫時，晚上用白天的畫調暗，再加上路燈的光（燈頭和地上的光圈）；有夜晚的畫時，地上的光圈畫在畫裡，程式只加燈頭的光暈。
+- **外面**：一座小公園（步道、池塘、小亭子、販賣機、長椅、路燈；位置在 `office.js` 的 `PATHS`、`POND`、`PAVILION`、`VENDING` 等）。`day`（白天）、`night`（夜晚，可省略）是一整張 16:9 的畫，蓋住世界座標 `box` 這一塊（預設 `[-640, -291, 3584, 2016]`，x、y、寬、高，world px），放在整棟建築下面；建築、地板、牆和人都由程式疊在上面。畫的四邊會淡出成 `edge.day`／`edge.night` 的顏色（辦公室的底色）。沒有夜晚的畫時，晚上用白天的畫調暗，再加上路燈的光（燈頭和地上的光圈）；有夜晚的畫時，地上的光圈畫在畫裡，程式只加燈頭的光暈。
+- **建築前面的東西**：`front.day`／`front.night` 跟外面的畫一樣大、放在同一個位置，但只有站在建築前面、畫面上又伸進建築範圍的部分（路燈的頂端），其他地方透明。建築是疊在外面的畫上面的，所以這些部分要另外放一層蓋在建築上面，不然會被地板切掉。cut.py 會自動從外面的畫摳出來。現在公園裡高的東西都離建築夠遠（h 格高的東西放在 y ≥ 18 + h 或 x ≥ 28 + h），所以用不到。
 - **地板和牆**：`floors.<區域>` 是可以無縫重複的材質，`{ "src": …, "span": 一張圖蓋幾格 }`。區域：`work`（整層樓的底）、`lounge` 茶水休息區、`lobby` 大廳、`pods` 休息艙、`boss` 人類的辦公室、`wall`（兩面後牆）。
-- **家具**：`furniture.<組名>` 是一組家具（例如一張工位：兩片隔板、椅子、桌子、螢幕）畫成一張圖後，按每一件的位置切成的圖層：`[{ "gi": 第幾件, "src": …, "at": [x, y], "size": [寬, 高] }]`。`at` 是圖層左上角離這組家具「錨點」（`office.js` 裡 `group()` 的位置）在地板上那一點有多遠（world px）。每一層跟著它那一件家具排前後，所以人還是能走到桌子後面、坐在椅子上。點擊範圍仍然是程式的方塊。組名和每組有哪幾件，看 `office.groupsInfo()`。
+- **家具**：`furniture.<組名>` 是一組家具（例如一張工位：兩片隔板、椅子、桌子、螢幕）畫成一張圖後，按每一件的位置切成的圖層：`[{ "gi": 第幾件, "src": …, "at": [x, y], "size": [寬, 高] }]`。`at` 是圖層左上角離這組家具「錨點」（`office.js` 裡 `group()` 的位置）在地板上那一點有多遠（world px）。每一層跟著它那一件家具排前後，所以人還是能走到桌子後面、坐在椅子上。點擊範圍仍然是程式的方塊。組名和每組有哪幾件，看 `office.groupsInfo()`。同一組可以有幾種畫法：`furniture.<組名>~<編號>`（例如 `desk~3`，第 4 張工位自己的桌面擺設），沒有的話用 `furniture.<組名>`。
 - 路徑相對於 `office-art/`。
 - 右鍵點辦公室空白處的「🎨 手繪布景」可以關掉（只影響這個視窗），改回程式畫的方塊；主控台的 `office.reloadArt()` 會重新讀 scene.json 和所有圖。
 
 **怎麼做出來的**（工具都在 `art-src/scene/`，不在儲存庫裡）：
 
-1. `node art-src/scene/groups.mjs`：每組家具用程式的方塊單獨畫在洋紅色底上（`groups/<組名>-blockout.png`，1024×1024；方塊容易被畫錯的家具畫得像一點：圓桌、椅子畫成圓的，盆栽是花盆加一團葉子，書櫃畫出書，矮桌有四隻腳，床單是淡紫色），另外每件塗一個顏色（`<組名>-ids.png`，給 cut.py 認每件的形狀），記下圖在世界裡的位置（`groups.json`）；再畫一張沒有建築的外面（`env-blockout.png`）。
+1. `node art-src/scene/groups.mjs`：每組家具用程式的方塊單獨畫在洋紅色底上（`groups/<組名>-blockout.png`，1024×1024；方塊容易被畫錯的家具畫得像一點：圓桌、椅子畫成圓的，盆栽是花盆加一團葉子，書櫃畫出書，矮桌有四隻腳，床單是淡紫色），另外每件塗一個顏色（`<組名>-ids.png`，給 cut.py 認每件的形狀），記下圖在世界裡的位置（`groups.json`）；再畫一張沒有建築的外面（`env-blockout.png`）。工位另外畫 `desk~0` 到 `desk~9`：同一張桌子，各自加上不同的擺設（`DESK_DECOR`，順便寫進 groups.json 的 `say`，comfy.py 會加進 prompt）。
 2. 請 Gemini（Antigravity 的 `agy`）照著方塊圖重畫成正式的圖：`prompt-furniture.txt`、`prompt-env.txt`、`prompt-env-night.txt`、`prompt-textures.txt`。畫好的放進 `gen/`（`<組名>.jpg`、`env-day.jpg`、`env-night.jpg`、`tex-<區域>.jpg`）。
    家具也可以用本機的 ComfyUI（Anima 的 WAI ANIMA 模型）畫：`python -B art-src/scene/comfy.py <組名>` 用方塊圖做圖生圖，只重畫家具的輪廓裡面，一次出幾張到 `comfy/`；`sheet.py` 排成對照表方便挑，挑好的複製成 `gen/<組名>.png`。
-   晚上的外面：`night.py` 把 `env-day.jpg` 調成夜色、在路燈下和建築四周加暖光，再用 WAI ANIMA 輕輕重畫一次（東西的位置都不變），挑好的存成 `gen/env-night.png`。
+   外面的公園（5376×3024，拉近也清楚）：地面和站著的東西分開畫。`groundtex.py grass|path|plaza` 畫無縫的草地、步道石板、廣場地磚（挑好的存成 `gen/gtex-<名>.png`）；`node art-src/scene/parkparts.mjs` 把池塘和每種站著的東西（樹三種、路燈、長椅、花台、販賣機、亭子、花圃）各自畫在洋紅色底上（`groups/park-<種類>-blockout.png`），位置記在 `parts.json`，再用 `comfy.py park-<種類>` 一種一種畫，挑好的存成 `gen/park-<種類>.png`（長椅另一個方向可以直接左右翻轉）。`park.py lay` 用材質鋪滿地面（步道、廣場平鋪在等角地面上；草地正對畫面，花草才是直立的；草地疊兩層、大片混合，看不出重複），`park.py up` 整張一塊一塊（1024 px）輕輕重畫，挑好的存成 `gen/park-ground.png`；`park.py paste` 把畫好的東西照 parts.json 貼回原位、加上影子，存成 `gen/env-day.png`；`park.py night` 用 `night.py` 的調色把白天調成夜色（路燈、販賣機、亭子的燈加暖光），直接存成 `gen/env-night.png`（夜色再重畫的話，暗處會多出燈籠、石燈、第二座亭子，所以不重畫）。
    材質：`texture.py` 用程式排出人字拼木地板（本來就能無縫重複），WAI ANIMA 上色後，把圖移半格、只重畫中間的十字接縫，挑好的存成 `gen/tex-boss.png`（png 的材質 cut.py 直接用，不再裁切）。這幾支共用 `comfyapi.py`。
-3. `python -B art-src/scene/cut.py`：去掉洋紅色底、把每組切成每一件一層（照方塊切；`OUTLINE` 裡的組，例如圓桌和椅子，照畫出來的輪廓切）、材質做成可以重複、寫出 `public/office-art/scene/` 和 scene.json。
+3. `python -B art-src/scene/cut.py`：去掉洋紅色底、把每組切成每一件一層（照方塊切；`OUTLINE` 裡的組，例如圓桌和椅子，照畫出來的輪廓切；工位的變化照 `-ids.png` 切，桌上的東西跟著桌子，釘在隔板上的跟著隔板）、材質做成可以重複、寫出 `public/office-art/scene/` 和 scene.json。
 
 - 正式素材：`public/office-art/art.json` 和它指到的圖片。
 - 其他素材組：`public/office-art/<資料夾>/art.json`，例如示範用的 `_demo/`（這個儲存庫不附任何圖檔，範例裡提到的 `_demo` 要自己準備）。

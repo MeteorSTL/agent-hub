@@ -34,15 +34,19 @@ try { var p = localStorage.getItem('hub.theme') || 'auto'; document.documentElem
 <section id="chat" class="glass">
   <div id="chatgrip" title="拖曳調整寬度（雙擊恢復預設）"></div>
   <div class="chhead">
+    <span id="chproj"></span>
     <button class="chsw" id="chsw"><span class="hash" id="chicon">#</span><span class="x" id="chname">general</span><span class="car">▾</span></button>
-    <span id="chproj"></span><span class="sp"></span>
+    <span class="sp"></span>
     <button class="ib" id="chsearch" title="在這個對話裡搜尋">🔍</button>
     <button class="ib" id="chsettings" title="對話設定">⚙</button>
     <button class="ib" id="chwide" title="放大／縮小">⤢</button>
     <button class="ib" id="chclose" title="收起對話">✕</button>
   </div>
   <div id="chtopic" hidden></div>
-  <div class="chtabs" id="chtabs"></div>
+  <div class="chtabs">
+    <div class="ctwrap"><div class="ctrow" id="chtabs"></div><button class="tabnav l" id="tabl" title="往左捲"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tabnav r" id="tabr" title="往右捲"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+    <button class="ct plus" id="tabplus" title="所有對話">＋</button>
+  </div>
   <div id="messages"></div>
   <div id="working"></div>
   <div id="composer">
@@ -73,7 +77,7 @@ try { var p = localStorage.getItem('hub.theme') || 'auto'; document.documentElem
   <button class="dk" data-dock="seats" data-tip="調整座位" title="調整座位"><span>🪑</span><small>座位</small></button>
 </nav></div>
 <!-- auto-hide: touching the left / bottom edge slides the team list / the dock back out -->
-<div class="edge" id="edgeL" title="團隊（自動隱藏中）"><i></i></div><div class="edge" id="edgeB" title="工具列（自動隱藏中）"><i></i></div>
+<div class="edge" id="edgeL" title="團隊（自動隱藏中）"><i></i></div><div class="edge" id="edgeB" title="工具列（自動隱藏中）"><i></i></div><div class="edge" id="edgeT" title="搜尋（自動隱藏中，Ctrl K 也能搜尋）"><i></i></div>
 
 <div id="toasts"></div>
 <div id="scrim"></div>

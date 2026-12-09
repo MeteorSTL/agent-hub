@@ -49,6 +49,9 @@ const initial = (name) => (name === 'system' ? '⚙' : [...String(name)][0]?.toU
 const agentOf = (name) => state.agents.find((a) => a.name === name);
 const chan = (name) => state.channels.find((c) => c.name === name);
 const proj = (name) => name && state.projects.find((p) => p.name === name);
+// an archived project shows only in the projects panel's archive: its channels, tasks, notes and messages stay out of the rest
+const shelved = (project) => !!proj(project)?.archived;
+const liveCh = (name) => { const c = chan(name); return !!c && !shelved(c.project); };
 const roleColor = (name) => state.roles.find((r) => r.name === name)?.color;
 // what the small line under a name shows: the member's label, else the default identity
 const labelOf = (a) => a?.label || (a?.kind === 'human' ? '人類' : a?.base || 'AI');
@@ -68,6 +71,7 @@ function ptag(name, { btn = false, short = false } = {}) {
   const t = esc(p.title || p.name);
   return `<${btn ? 'button type="button"' : 'span'} class="ptag" data-proj="${esc(p.name)}" style="--pc:${projColor(p.name)}" title="專案：${t}">${short ? '' : '📁 '}${t}</${btn ? 'button' : 'span'}>`;
 }
+const CHEV = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'; // a small chevron pointing down; rotate it for other directions
 const chIcon = (c) => (c?.archived ? '📦' : c?.roles?.length ? '🔒' : '#');
 const chips = (roles) => (roles?.length ? `<div class="chips">${roles.map((r) => `<span class="chip"><i style="background:${roleColor(r)}"></i>${esc(r)}</span>`).join('')}</div>` : '');
 
@@ -208,7 +212,7 @@ function openForm({ title, fields, okText = '儲存', deletable = false, deleteT
     else if (f.type === 'color') input = `<input type="color" id="${id}" value="${esc(f.value || '#5865f2')}">`;
     else if (f.type === 'select') input = `<select id="${id}">${f.options.map((o) => `<option value="${esc(o.value)}" ${o.value === (f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
     else if (f.type === 'checks') input = `<div class="checks" id="${id}">${f.options.length ? f.options.map((o) => `<label><input type="checkbox" value="${esc(o.value)}" ${(f.value || []).includes(o.value) ? 'checked' : ''}>${o.color ? `<i style="width:10px;height:10px;border-radius:50%;background:${o.color}"></i>` : ''}${esc(o.label)}</label>`).join('') : `<span style="color:var(--ink3)">${esc(f.empty || '（沒有選項）')}</span>`}</div>`;
-    else input = `<input id="${id}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" ${f.readonly ? 'readonly style="opacity:.6"' : ''}>`;
+    else input = `<input id="${id}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" ${f.readonly ? 'readonly style="opacity:.6"' : ''}${f.list ? ` list="${id}_dl" autocomplete="off"` : ''}>${f.list ? `<datalist id="${id}_dl">${f.list.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}`;
     return `<label class="f">${esc(f.label)}${f.hint ? ` <small>${esc(f.hint)}</small>` : ''}${input}</label>`;
   }).join('') + `<div class="err" id="dlgerr"></div><div class="btns">${deletable ? `<button type="button" class="del" id="dlgdel">${esc(deleteText)}</button>` : ''}<button type="button" class="cancel" id="dlgcancel">${esc(cancelText)}</button><button class="ok" value="ok">${esc(okText)}</button></div>`;
   const d = $('#dlg');
@@ -345,7 +349,7 @@ function openMember(name, { locate = false } = {}) {
   $('#card').hidden = false;
   if (fresh) {
     cardRecent = null; renderCard(true);
-    api('GET', `/api/search?author=${enc(name)}&limit=3`).then((l) => { if (cardName === name) { cardRecent = l; renderCardRecent(); } }).catch(() => {});
+    api('GET', `/api/search?author=${enc(name)}&limit=3`).then((l) => { if (cardName === name) { cardRecent = notShelved(l); renderCardRecent(); } }).catch(() => {});
   }
   if (locate) window.office?.locate?.(name, { zoom: false }); // a flash where they are (the 📍 button zooms in)
   renderRoster();
@@ -433,7 +437,7 @@ function setChat(open) {
   if (open) setShowRoster(false);
   document.body.classList.toggle('chat-open', open);
   store.set('hub.chat', open ? '1' : '0');
-  if (open && !was) { markSeen(state.channel); renderMessages.done = false; renderMessages(); renderChatBits(); renderUnread(); setTimeout(() => $('#input').focus(), 0); }
+  if (open && !was) { pushRecent(state.channel); markSeen(state.channel); renderMessages.done = false; renderMessages(); renderChatBits(); renderUnread(); setTimeout(() => $('#input').focus(), 0); }
   if (!open) closePicker();
   if (open !== was) { renderDock(); window.office?.render(); }
 }
@@ -495,29 +499,60 @@ function pushRecent(name) { // the row of tabs keeps its order; a new conversati
   store.set('hub.recent', JSON.stringify(state.recent));
 }
 function dropRecent(name) { state.recent = state.recent.filter((n) => n !== name); store.set('hub.recent', JSON.stringify(state.recent)); renderTabs(); }
+function closeTab(name) { // closing the open conversation moves to the tab beside it; with no tab left the chat folds away
+  if (name !== state.channel) return dropRecent(name);
+  const tabs = state.recent.filter(liveCh), i = tabs.indexOf(name), next = tabs[i + 1] || tabs[i - 1];
+  dropRecent(name);
+  if (next) loadChannel(next); else setChat(false);
+}
 function renderChatBits() { renderChatHead(); renderTabs(); renderWorking(); renderComposer(); }
 function renderChatHead() {
   const c = chan(state.channel);
   $('#chicon').textContent = chIcon(c);
   $('#chname').textContent = state.channel;
-  $('#chproj').innerHTML = c?.project ? ptag(c.project, { btn: true }) : '';
+  $('#chproj').innerHTML = c?.project ? ptag(c.project, { btn: true }) + `<span class="crumb">${CHEV}</span>` : ''; // 📁 project › conversation
   $('#chtopic').hidden = !c?.topic; $('#chtopic').textContent = c?.topic || '';
   $('#chsw').title = c?.roles?.length ? `切換對話（這個對話限：${c.roles.map((r) => '@' + r).join(' ')}）` : '切換對話';
 }
+// a tab's name; a short ending such as "-成果" stays whole when the rest has to be cut to "…"
+const tabName = (n) => { const m = n.match(/^(.+?)(-[^-]{1,4})$/); return `<span class="nm"><span class="n">${esc(m ? m[1] : n)}</span>${m ? `<span>${esc(m[2])}</span>` : ''}</span>`; };
 function renderTabs() {
   const working = new Set(state.agents.map((a) => a.working?.channel).filter(Boolean));
-  const tabs = state.recent.filter((n) => chan(n));
+  const tabs = state.recent.filter(liveCh);
   $('#chtabs').innerHTML = tabs.map((n) => {
     const c = chan(n), u = state.unread[n] || 0;
-    return `<button class="ct${n === state.channel ? ' on' : ''}${u ? ' unread' : ''}" data-ch="${esc(n)}" title="${esc(c.topic || '#' + n)}">${working.has(n) ? '<span class="wdot" title="有人在做"></span>' : ''}${chIcon(c)} ${esc(n)}${u ? `<span class="cnt">${u > 99 ? '99+' : u}</span>` : ''}${n === state.channel ? '' : `<span class="cx" data-untab="${esc(n)}" title="從這排拿掉">✕</span>`}</button>`;
-  }).join('') + '<button class="ct plus" id="tabplus" title="所有對話">＋</button>';
+    return `<button class="ct${n === state.channel ? ' on' : ''}${u ? ' unread' : ''}" data-ch="${esc(n)}" title="${esc(c.topic || '#' + n)}">${working.has(n) ? '<span class="wdot" title="有人在做"></span>' : ''}${chIcon(c)}${tabName(n)}${u ? `<span class="cnt">${u > 99 ? '99+' : u}</span>` : ''}${n === state.channel ? '' : `<span class="cx" data-untab="${esc(n)}" title="從這排拿掉">✕</span>`}</button>`;
+  }).join('');
+  const r = $('#chtabs'), on = r.querySelector('.ct.on');
+  r.classList.add('measure'); // tabs may shrink, but never below their full width or 104px, whichever is less
+  for (const b of r.querySelectorAll('.ct:not(.on)')) b.style.minWidth = Math.min(b.offsetWidth, 104) + 'px';
+  r.classList.remove('measure');
+  // keep the open conversation's tab in view
+  if (on) {
+    if (on.offsetLeft < r.scrollLeft) r.scrollLeft = on.offsetLeft - 28;
+    else if (on.offsetLeft + on.offsetWidth > r.scrollLeft + r.clientWidth) r.scrollLeft = on.offsetLeft + on.offsetWidth - r.clientWidth + 28;
+  }
+  syncTabEdges();
 }
+// when the tabs don't fit: fade the side that has more, show an arrow there, and let the mouse wheel scroll sideways
+function syncTabEdges() {
+  const r = $('#chtabs'), max = r.scrollWidth - r.clientWidth;
+  r.parentElement.classList.toggle('ml', r.scrollLeft > 1);
+  r.parentElement.classList.toggle('mr', r.scrollLeft < max - 1);
+}
+$('#chtabs').addEventListener('scroll', syncTabEdges, { passive: true });
+new ResizeObserver(syncTabEdges).observe($('#chtabs'));
+$('#chtabs').addEventListener('wheel', (e) => {
+  const r = e.currentTarget; if (r.scrollWidth <= r.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  r.scrollLeft += e.deltaY; e.preventDefault();
+}, { passive: false });
+for (const [id, dir] of [['#tabl', -1], ['#tabr', 1]]) $(id).onclick = () => { const r = $('#chtabs'); r.scrollBy({ left: dir * r.clientWidth * 0.7, behavior: 'smooth' }); };
+$('#tabplus').onclick = () => openPicker();
 $('#chtabs').onclick = (e) => {
-  const x = e.target.closest('[data-untab]'); if (x) { e.stopPropagation(); return dropRecent(x.dataset.untab); }
-  if (e.target.closest('#tabplus')) return openPicker();
+  const x = e.target.closest('[data-untab]'); if (x) { e.stopPropagation(); return closeTab(x.dataset.untab); }
   const t = e.target.closest('[data-ch]'); if (t) loadChannel(t.dataset.ch);
 };
-$('#chtabs').addEventListener('auxclick', (e) => { const t = e.target.closest('[data-ch]'); if (e.button === 1 && t && t.dataset.ch !== state.channel) dropRecent(t.dataset.ch); });
+$('#chtabs').addEventListener('auxclick', (e) => { const t = e.target.closest('[data-ch]'); if (e.button === 1 && t) closeTab(t.dataset.ch); });
 function renderMessages() {
   const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
@@ -608,7 +643,7 @@ function closePicker() { $('#picker').hidden = true; $('#chsw').classList.remove
 function pickList() {
   const q = $('#pq').value.trim().toLowerCase();
   const working = new Set(state.agents.map((a) => a.working?.channel).filter(Boolean));
-  let list = state.channels.filter((c) => (pickF === 'arch' ? c.archived : !c.archived));
+  let list = state.channels.filter((c) => !shelved(c.project) && (pickF === 'arch' ? c.archived : !c.archived));
   if (pickF === 'unread') list = list.filter((c) => state.unread[c.name]);
   if (pickF === 'work') list = list.filter((c) => working.has(c.name));
   if (q) list = list.filter((c) => [c.name, c.topic, proj(c.project)?.title].some((s) => String(s || '').toLowerCase().includes(q)));
@@ -622,7 +657,7 @@ function convHtml(c, sel, w) {
 function renderPicker() {
   if (!isPickerOpen()) return;
   const working = new Set(state.agents.map((a) => a.working?.channel).filter(Boolean));
-  const live = state.channels.filter((c) => !c.archived), na = state.channels.length - live.length;
+  const vis = state.channels.filter((c) => !shelved(c.project)), live = vis.filter((c) => !c.archived), na = vis.length - live.length;
   $('#pfil').innerHTML = [['all', '全部'], ['unread', `未讀 ${live.filter((c) => state.unread[c.name]).length}`], ['work', `有人在做 ${live.filter((c) => working.has(c.name)).length}`], na && ['arch', `📦 封存 ${na}`]]
     .filter(Boolean).map(([k, l]) => `<button data-pf="${k}" class="${pickF === k ? 'on' : ''}">${l}</button>`).join('');
   const list = pickList();
@@ -770,8 +805,9 @@ $('#dock').onclick = (e) => {
 };
 function renderUnread() { renderTabs(); renderDock(); renderPicker(); renderHud(); renderRoster(); if (cardName) renderCard(); if (isNotifOpen()) renderNotif(); }
 
-// ---------- auto-hide (like the Windows taskbar): the team list and the dock slide away; touching that edge brings them back ----------
-const AH = { roster: { key: 'hub.ahRoster', zone: '#edgeL', panel: '#roster', also: '#card' }, dock: { key: 'hub.ahDock', zone: '#edgeB', panel: '#dock' } };
+// ---------- auto-hide (like the Windows taskbar): the team list, the dock and the search slide away; touching that edge brings them back ----------
+const AH = { roster: { key: 'hub.ahRoster', zone: '#edgeL', panel: '#roster', also: '#card' }, dock: { key: 'hub.ahDock', zone: '#edgeB', panel: '#dock' },
+  search: { key: 'hub.ahSearch', zone: '#edgeT', panel: '#hc' } };
 const ahTimer = {};
 const autoHide = (k) => document.body.classList.contains('ah-' + k);
 const peeking = (k) => document.body.classList.contains('peek-' + k);
@@ -804,6 +840,7 @@ for (const [k, a] of Object.entries(AH)) {
 const ahItems = () => [
   { icon: '⇤', label: '自動隱藏團隊列表', chk: autoHide('roster'), hint: '移到左邊緣才滑出', run: () => setAutoHide('roster', !autoHide('roster')) },
   { icon: '⤓', label: '自動隱藏工具列', chk: autoHide('dock'), hint: '移到下緣才滑出', run: () => setAutoHide('dock', !autoHide('dock')) },
+  { icon: '⤒', label: '自動隱藏搜尋列', chk: autoHide('search'), hint: '移到上緣中間才滑出；Ctrl K 照樣能搜尋', run: () => setAutoHide('search', !autoHide('search')) },
 ];
 
 // ---------- seats ----------
@@ -851,7 +888,8 @@ function sheetTasks() {
   s.proj ??= ''; s.who ??= '';
   const projOpts = [['', '📁 所有專案'], ['-', '不屬於專案'], ...state.projects.filter((p) => !p.archived || p.name === s.proj).map((p) => [p.name, p.title || p.name])];
   const whoOpts = [['', '👤 所有人'], [me, '我'], ['-', '未指派'], ...people().filter((a) => a.name !== me).map((a) => [a.name, a.name])];
-  const match = (t) => (!s.proj || (s.proj === '-' ? !t.project : t.project === s.proj)) && (!s.who || (s.who === '-' ? !t.assignee : t.assignee === s.who));
+  const match = (t) => (!s.proj || (s.proj === '-' ? !t.project : t.project === s.proj)) && (!s.who || (s.who === '-' ? !t.assignee : t.assignee === s.who))
+    && (t.project === s.proj || !shelved(t.project));
   const tasks = state.tasks.filter(match);
   const col = (k) => {
     const all = tasks.filter((t) => t.status === k).sort((a, b) => b.updated_at - a.updated_at);
@@ -910,18 +948,23 @@ function sheetProjects() {
       .then(() => { if (sheet === s) renderSheet(); });
   }
   const act = state.projects.filter((p) => !p.archived), arch = state.projects.filter((p) => p.archived);
+  const cats = categories().map((c) => { // projects sharing a category: together under one heading that folds
+    const ps = act.filter((p) => p.category === c), folded = catFolded(c);
+    return `<div class="secth cat${folded ? ' folded' : ''}" data-cat="${esc(c)}" title="大項目（點一下收合；右鍵：改名、放進專案、解散）">🗂️ ${esc(c)}<small>${ps.length}</small><i class="rule"></i><span class="chev">${CHEV}</span></div>${folded ? '' : `<div class="grid3">${ps.map(projCard).join('')}</div>`}`;
+  }).join('');
   $('#sheet').innerHTML = `<div class="shead"><h2>📁 專案</h2><span class="faint" style="font-size:13px">每個專案有自己的資料夾、規則、工作頻道和成果頻道</span><span class="sp"></span><button class="btn pri" data-newproj>＋ 新專案</button>${closeBtn}</div>
-    <div class="sbody"><div class="grid3">${act.map(projCard).join('')}<button class="newcard" data-newproj>＋ 新專案</button></div>
+    <div class="sbody"><div class="grid3">${act.filter((p) => !p.category).map(projCard).join('')}<button class="newcard" data-newproj>＋ 新專案</button></div>${cats}
     ${arch.length ? `<div class="secth">📦 封存（訊息、交接筆記、任務都保留，唯讀）</div><div class="grid3">${arch.map(projCard).join('')}</div>` : ''}</div>`;
 }
 
 // 📚 handoff notes: one tab per project; the newest five are what a worker reads when it starts there
 function sheetNotes() {
   const s = sheet;
-  const ps = [...state.projects.filter((p) => !p.archived), ...state.projects.filter((p) => p.archived)];
+  const ps = state.projects.filter((p) => !p.archived || p.name === s.project); // an archived one only when opened from its card
   const head = `<div class="shead"><h2>📚 交接筆記</h2><span class="faint" style="font-size:13px">做了什麼、改了哪些檔案、還沒做完的；派工員在專案開新對話時會先讀最新 5 則</span><span class="sp"></span>${ps.length ? '<button class="btn pri" data-addnote>＋ 寫交接筆記</button>' : ''}${closeBtn}</div>`;
-  if (!ps.length) { $('#sheet').innerHTML = head + '<div class="sbody"><div class="nempty">還沒有專案。交接筆記跟著專案走：先建立專案，AI 就會把交接寫在這裡。</div></div>'; return; }
-  if (!proj(s.project)) s.project = [chan(state.channel)?.project, store.get('hub.arcTab')].find((n) => n && proj(n)) || ps[0].name;
+  if (!ps.length) { $('#sheet').innerHTML = head + `<div class="sbody"><div class="nempty">${state.projects.length ? '沒有進行中的專案。封存的專案的筆記在 📁 專案的封存區，從專案卡片的「📚 筆記」打開。' : '還沒有專案。交接筆記跟著專案走：先建立專案，AI 就會把交接寫在這裡。'}</div></div>`; return; }
+  const has = (n) => ps.some((p) => p.name === n);
+  if (!has(s.project)) s.project = [chan(state.channel)?.project, store.get('hub.arcTab')].find((n) => n && has(n)) || ps[0].name;
   s.limit ||= 20; s.q ??= '';
   const key = `${s.project}:${s.limit}`;
   if (s.key !== key) {
@@ -967,7 +1010,7 @@ const SCHED_TEMPLATES = [
   { key: 'news', label: '🔎 搜尋追蹤：每天找某個主題的新消息', name: '每日新聞追蹤', kind: 'daily', time: '09:00', days: [], prompt: '搜尋關於「（在這裡寫主題）」過去 24 小時的最新消息，挑 3～5 則重點，每則用一兩句說明並附上來源連結。跟之前已經報過的重複就不要再列。' },
   { key: 'digest', label: '📰 頻道摘要：每天傍晚整理今天的討論', name: '每日摘要', kind: 'daily', time: '18:00', days: [], prompt: '整理這個頻道今天的討論：做了哪些決定、完成了什麼、還有什麼待辦或卡住的事，寫成 5 行以內的摘要。不要 @ 其他成員。' },
   { key: 'progress', label: '📋 進度檢查：平日早上看任務和交接筆記', name: '每日進度檢查', kind: 'daily', time: '10:00', days: [1, 2, 3, 4, 5], prompt: '看這個專案未完成的任務（list_tasks）和最近的交接筆記，列出卡住、很久沒更新或還沒人負責的項目，並建議下一步。不要 @ 其他成員。' },
-  { key: 'tidy', label: '🗂 資料整理：每週五整理專案資料夾', name: '每週資料夾整理', kind: 'daily', time: '20:00', days: [5], prompt: '檢查專案資料夾，列出這週新增或修改的檔案，以及可能可以清理的暫存檔或重複檔。只列出建議，不要刪除或搬移任何檔案。' },
+  { key: 'tidy', label: '🗂️ 資料整理：每週五整理專案資料夾', name: '每週資料夾整理', kind: 'daily', time: '20:00', days: [5], prompt: '檢查專案資料夾，列出這週新增或修改的檔案，以及可能可以清理的暫存檔或重複檔。只列出建議，不要刪除或搬移任何檔案。' },
   { key: 'web', label: '🌐 網頁監看：網頁有變化才叫派工員整理（沒變不用額度）', name: '網頁監看', kind: 'interval', every: 60, web: true, prompt: '看看這次網頁變了什麼（變化在上面），用幾句話整理重點。如果只是無關緊要的小變動（例如日期、瀏覽數、廣告），就只輸出 [不回覆]。' },
   { key: 'webping', label: '🔔 網頁有變化就提醒我（完全不用派工員）', name: '網頁變化提醒', kind: 'interval', every: 30, web: true, worker: '', prompt: '網頁有變化，變化在上面。' },
   { key: 'watch', label: '👀 定時檢查：每隔幾小時看某件事有沒有變化', name: '定時檢查', kind: 'interval', every: 180, prompt: '檢查「（在這裡寫要看的東西，例如某個檔案、某個程式的狀態）」，跟上次比有沒有變化。沒有變化就只輸出 [不回覆]；有變化才簡短說明變了什麼。（要看網頁的話，用「🌐 網頁監看」比較省額度）' },
@@ -1001,7 +1044,7 @@ function editSchedule(s) {
       { key: 'name', label: '名稱', value: s?.name, placeholder: '例如 每日 BTC 新聞追蹤' },
       { key: 'worker', label: '叫誰去做', type: 'select', value: s ? (s.worker || '') : (workers[0]?.value || ''), options: [...workers, { value: '', label: '（不叫派工員，只是提醒）' }], hint: '它會在下面選的對話被 @，用那個對話的記憶和專案資料夾做事' },
       { key: 'notify', label: '提醒誰', type: 'select', value: s?.notify || me, options: agentOptions() },
-      { key: 'channel', label: '在哪個對話', type: 'select', value: s?.channel || curCh, options: state.channels.filter((c) => !c.archived || c.name === s?.channel).map((c) => ({ value: c.name, label: `#${c.name}${c.project ? `（📁 ${proj(c.project)?.title || c.project}）` : ''}` })), hint: '預設 #排程，結果都會在那裡；要用專案資料夾或交接筆記的工作，選專案的工作頻道（結果也會記一份到 #排程）' },
+      { key: 'channel', label: '在哪個對話', type: 'select', value: s?.channel || curCh, options: state.channels.filter((c) => !c.archived || c.name === s?.channel).map((c) => ({ value: c.name, label: `#${c.name}${c.project ? `（📁 ${proj(c.project)?.title || c.project}）` : ''}${c.archived ? '（📦 已封存）' : ''}` })), hint: '預設 #排程，結果都會在那裡；要用專案資料夾或交接筆記的工作，選專案的工作頻道（結果也會記一份到 #排程）' },
       { key: 'watch_url', label: '🌐 監看網頁（選填）', value: s?.watch_url || '', placeholder: 'https://…', hint: '填了網址：每次時間到，Hub 會先自己讀這個網頁，跟上次比，有變化才把「變了什麼」交給派工員（或提醒你）；沒變化就什麼都不做、不用額度。要登入或要執行 JavaScript 才有內容的網頁讀不到' },
       { key: 'watch_match', label: '只看含這些字的行', value: s?.watch_match || '', placeholder: '例如 價格, 庫存（用逗號分開；不填 = 整頁）', hint: '網頁上常常有一直在變的東西（時間、瀏覽數、廣告），只看你在意的部分可以少很多誤報' },
       { key: 'prompt', label: '要做什麼', type: 'textarea', rows: 5, value: s?.prompt, placeholder: '例如：搜尋關於 BTC ETF 過去 24 小時的新聞，挑 3～5 則重點並附連結。' },
@@ -1169,6 +1212,7 @@ $('#sheet').addEventListener('click', async (e) => {
   if ((b = at('[data-task]'))) return editTask(Number(b.dataset.task));
   // projects
   if (at('[data-newproj]')) return editProject(null);
+  if ((b = at('[data-cat]'))) { setCatFolded(b.dataset.cat, !catFolded(b.dataset.cat)); return renderSheet(); }
   if ((b = at('[data-editproj]'))) return editProject(b.dataset.editproj);
   if ((b = at('[data-goch]'))) return loadChannel(b.dataset.goch);
   if ((b = at('[data-ptasks]'))) return openSheet('tasks', { proj: b.dataset.ptasks, keep: true });
@@ -1286,17 +1330,17 @@ function palResults(raw) {
   const inCh = mode === 'ch' && chan(s.slice(1).split(/\s+/)[0]) && /\s/.test(s) ? s.slice(1).split(/\s+/)[0] : null;
   if (inCh) return { out, msgQ: s.slice(1 + inCh.length).trim(), msgCh: inCh };
   if (!s) {
-    push('最近的對話', state.recent.filter(chan).map((n) => ({ ic: chIcon(chan(n)), html: esc(n), small: agoShort(chan(n).last_at), run: () => loadChannel(n) })), 5);
+    push('最近的對話', state.recent.filter(liveCh).map((n) => ({ ic: chIcon(chan(n)), html: esc(n), small: agoShort(chan(n).last_at), run: () => loadChannel(n) })), 5);
     push('動作', ACTIONS(), 8);
     return { out };
   }
-  if (mode !== 'mem') push('對話', state.channels.filter((c) => hit(c.name, c.topic, proj(c.project)?.title)).sort((a, b) => a.archived - b.archived || (b.last_id || 0) - (a.last_id || 0))
+  if (mode !== 'mem') push('對話', state.channels.filter((c) => !shelved(c.project) && hit(c.name, c.topic, proj(c.project)?.title)).sort((a, b) => a.archived - b.archived || (b.last_id || 0) - (a.last_id || 0))
     .map((c) => ({ ic: chIcon(c), html: `${hlText(c.name, t)}${c.project ? ' ' + ptag(c.project, { short: true }) : ''}`, small: c.archived ? '已封存' : agoShort(c.last_at), run: () => loadChannel(c.name) })), mode ? 12 : 5);
   if (mode !== 'ch') push('成員', people().filter((a) => hit(a.name, a.label)).map((a) => ({ ic: avatarHtml(a.name, 'xs'), html: `${hlText(a.name, t)}${a.label && a.label !== a.name ? ` <span class="tag">${esc(a.label)}</span>` : ''}`, small: plain(activityHtml(a, stOf(a), asks()).replace(/<[^>]+>/g, '')), run: () => openMember(a.name, { locate: true }) })), mode ? 12 : 5);
   if (!mode) {
-    push('專案', state.projects.filter((p) => hit(p.name, p.title, p.description)).map((p) => ({ ic: '📁', html: hlText(p.title || p.name, t), small: p.archived ? '已封存' : `#${p.name}`, run: () => (chan(p.name) && !p.archived ? loadChannel(p.name) : openSheet('projects', { keep: true })) })), 4);
+    push('專案', state.projects.filter((p) => !p.archived && hit(p.name, p.title, p.description)).map((p) => ({ ic: '📁', html: hlText(p.title || p.name, t), small: `#${p.name}`, run: () => (chan(p.name) ? loadChannel(p.name) : openSheet('projects', { keep: true })) })), 4);
     const idm = /^#?(\d+)$/.exec(t);
-    push('任務', state.tasks.filter((x) => (idm ? x.id === Number(idm[1]) : hit(x.title, x.description))).map((x) => ({ ic: '📋', html: `#${x.id} ${hlText(x.title, idm ? '' : t)}`, small: `${STATUS[x.status]}${x.assignee ? ' · @' + x.assignee : ''}`, run: () => editTask(x.id) })), 5);
+    push('任務', state.tasks.filter((x) => !shelved(x.project) && (idm ? x.id === Number(idm[1]) : hit(x.title, x.description))).map((x) => ({ ic: '📋', html: `#${x.id} ${hlText(x.title, idm ? '' : t)}`, small: `${STATUS[x.status]}${x.assignee ? ' · @' + x.assignee : ''}`, run: () => editTask(x.id) })), 5);
     push('動作', ACTIONS().filter((a) => hit(a.label)).map((a) => ({ ...a, html: hlText(a.label, t) })), 5);
   }
   // making a task out of what you typed comes last, so Enter never picks it before a real match
@@ -1310,7 +1354,7 @@ function renderPal() {
     palMsgs = { q: key, list: null };
     clearTimeout(palTimer);
     const my = ++palTok;
-    palTimer = setTimeout(() => api('GET', `/api/search?q=${enc(msgQ)}&limit=12${msgCh ? '&channel=' + enc(msgCh) : ''}`).then((l) => { if (my === palTok) { palMsgs = { q: key, list: l }; renderPal(); } }).catch(() => {}), 220);
+    palTimer = setTimeout(() => api('GET', `/api/search?q=${enc(msgQ)}&limit=12${msgCh ? '&channel=' + enc(msgCh) : ''}`).then((l) => { if (my === palTok) { palMsgs = { q: key, list: l.filter((m) => !shelved(chan(m.channel)?.project)) }; renderPal(); } }).catch(() => {}), 220);
   }
   if (msgQ) {
     if (palMsgs.list === null) out.push({ g: msgCh ? `#${msgCh} 裡的訊息` : '訊息', ic: '…', html: '<span class="faint">搜尋中…</span>', run: () => {} });
@@ -1345,8 +1389,9 @@ function openNotif(tab) {
   renderNotif();
 }
 function closeNotif() { if (!isNotifOpen()) return; $('#notif').hidden = true; $('#hbell').classList.remove('on'); }
-function loadFeed() { api('GET', `/api/search?others=${enc(me)}&limit=40`).then((l) => { state.feed = l; if (isNotifOpen()) renderNotif(); }).catch(() => {}); }
-async function loadMentions() { if (!me) return; try { state.mentions = await api('GET', `/api/search?mention=${enc(me)}&limit=50`); } catch {} renderUnread(); }
+const notShelved = (l) => l.filter((m) => !shelved(chan(m.channel)?.project));
+function loadFeed() { api('GET', `/api/search?others=${enc(me)}&limit=40`).then((l) => { state.feed = notShelved(l); if (isNotifOpen()) renderNotif(); }).catch(() => {}); }
+async function loadMentions() { if (!me) return; try { state.mentions = notShelved(await api('GET', `/api/search?mention=${enc(me)}&limit=50`)); } catch {} renderUnread(); }
 function renderNotif() {
   if (!isNotifOpen()) return;
   const un = unreadMentions();
@@ -1420,8 +1465,10 @@ function editProject(name) {
       { key: 'name', label: '專案代號', hint: p ? '英數字，也是專案工作頻道的名稱' : '英數字。會建立兩個對話：#代號（主要工作）和 #代號-成果（階段完成時報告成果）', value: p?.name, readonly: !!p, placeholder: '例如 my-app' },
       { key: 'title', label: '顯示名稱', value: p?.title, placeholder: '例如 我的 App' },
       { key: 'folders', label: '允許修改的資料夾', hint: '一行一個；AI 會依工作資料夾自動加入專案', type: 'textarea', value: p?.folders.join('\n'), placeholder: 'D:\\Projects\\my-app' },
+      { key: 'category', label: '🗂️ 大項目', hint: '同性質的專案填同一個名稱，📁 專案裡會把它們收在一起；留空 = 不歸類', value: p?.category, list: categories(), placeholder: '例如 賞金比賽' },
       { key: 'description', label: '說明', type: 'textarea', rows: 2, value: p?.description },
       { key: 'rules', label: '專案規則', hint: '會告訴每個加入的 AI', type: 'textarea', rows: 4, value: p?.rules, placeholder: '例如：只用 TypeScript；改動前先開任務；不要改 .env' },
+      { key: 'self_schedule', label: '⏰ 讓派工員自己掛提醒', type: 'checkbox', value: p ? !!p.self_schedule : false, hint: '勾了之後，派工員需要等到某個時間再做事時（例如繪圖額度恢復、比賽截止前去查結果），可以自己建立一次性排程，時間到在這個專案的頻道叫自己繼續。掛好的排程都在 ⏰ 排程裡，可以停用或刪除' },
       { key: 'roles', label: '可以看到這個專案的身分組', hint: `會同步到 #${p?.name || '代號'} 和 #${p?.name || '代號'}-成果；之後在專案下新開的對話也會預設套用。都不勾 = 所有人；人類永遠看得到`, type: 'checks', options: roleOptions(), value: p?.roles || [], empty: '還沒有身分組（右上角你的選單 → 身分組）' },
     ],
     onSubmit: async (v) => {
@@ -1503,12 +1550,14 @@ function editSettings() {
       { key: 'toasts', label: '跳出小提示', type: 'checkbox', value: store.get('hub.toasts', '1') === '1', hint: '有人 @ 你、誰做完工作、誰額度用完時，左下角跳出提示（只在這個瀏覽器）' },
       { key: 'ahRoster', label: '自動隱藏團隊列表', type: 'checkbox', value: autoHide('roster'), hint: '平常收起來，滑鼠移到畫面左邊緣才滑出來（像 Windows 的工作列）' },
       { key: 'ahDock', label: '自動隱藏下方工具列', type: 'checkbox', value: autoHide('dock'), hint: '平常收起來，滑鼠移到畫面下緣才滑出來' },
+      { key: 'ahSearch', label: '自動隱藏上方搜尋列', type: 'checkbox', value: autoHide('search'), hint: '平常收起來，滑鼠移到畫面上緣中間才滑出來；Ctrl K 照樣能搜尋' },
       { key: 'allow_rename', label: '允許 AI 自己改名', type: 'checkbox', value: state.settings.allow_rename !== false, hint: 'AI 會依職責改名，例如 claude-frontend' },
     ],
     onSubmit: async (v) => {
       setTheme(v.theme); store.set('hub.toasts', v.toasts ? '1' : '0');
       if (v.ahRoster !== autoHide('roster')) setAutoHide('roster', v.ahRoster);
       if (v.ahDock !== autoHide('dock')) setAutoHide('dock', v.ahDock);
+      if (v.ahSearch !== autoHide('search')) setAutoHide('search', v.ahSearch);
       if (v.allow_rename !== (state.settings.allow_rename !== false)) state.settings = await api('POST', '/api/settings', { allow_rename: v.allow_rename });
     },
   });
@@ -1584,6 +1633,7 @@ function channelMenu(name) {
   const c = chan(name), p = c?.project && proj(c.project);
   return [
     { icon: '💬', label: `開啟 #${name}`, run: () => loadChannel(name) },
+    state.recent.includes(name) && liveCh(name) && { icon: '✕', label: '關閉對話', hint: '從分頁拿掉，訊息都還在', run: () => closeTab(name) },
     { icon: '✓', label: '標為已讀', disabled: !state.unread[name], run: () => markRead([name]) },
     { icon: '✓', label: '全部對話標為已讀', disabled: !Object.values(state.unread).some(Boolean), run: () => markRead(state.channels.map((x) => x.name)) },
     { icon: '#', label: '複製名稱', hint: `#${name}`, run: () => copy('#' + name) },
@@ -1618,8 +1668,45 @@ function projectMenu(name) {
     '-',
     { icon: '⚙', label: '專案設定', run: () => editProject(name) },
     { icon: '＋', label: '新增對話', run: () => editChannel(null, name) },
+    { icon: '🗂️', label: p.category ? '移到別的大項目…' : '放進大項目…', hint: p.category || '', run: () => moveToCategory(name) },
     '-',
     { icon: '📦', label: '封存專案', hint: '保留內容，清除派工員記憶', run: () => archiveProject(name, true) },
+  ];
+}
+// 🗂️ 大項目 (category): projects of the same kind, listed together in 📁 專案 under a heading that folds
+function categories() { return [...new Set(state.projects.filter((p) => !p.archived && p.category).map((p) => p.category))]; }
+function catFolded(c) { try { return JSON.parse(store.get('hub.catFold', '[]')).includes(c); } catch { return false; } }
+function setCatFolded(c, on) {
+  let l = []; try { l = JSON.parse(store.get('hub.catFold', '[]')); } catch {}
+  store.set('hub.catFold', JSON.stringify(on ? [...new Set([...l, c])] : l.filter((x) => x !== c)));
+}
+function moveToCategory(name) {
+  const p = proj(name);
+  openForm({
+    title: `📁 ${p.title || p.name}：放進大項目`,
+    fields: [{ key: 'category', label: '大項目名稱', hint: '選現有的或打一個新名稱；留空 = 不歸類', value: p.category, list: categories(), placeholder: '例如 賞金比賽' }],
+    onSubmit: (v) => api('POST', '/api/projects/category', { name, category: v.category }),
+  });
+}
+function categoryMenu(cat) {
+  const others = state.projects.filter((p) => !p.archived && p.category !== cat);
+  return [
+    { icon: '✎', label: '重新命名', run: () => openForm({
+      title: `重新命名大項目「${cat}」`,
+      fields: [{ key: 'to', label: '新名稱', value: cat }],
+      onSubmit: async (v) => {
+        if (!v.to.trim()) throw new Error('名稱不能空白；要把專案拿出來，請用「解散大項目」');
+        await api('POST', '/api/projects/category', { from: cat, to: v.to });
+        if (catFolded(cat)) { setCatFolded(cat, false); setCatFolded(v.to.trim(), true); }
+      },
+    }) },
+    others.length && { icon: '＋', label: '把其他專案放進來…', run: () => openForm({
+      title: `放進大項目「${cat}」`,
+      fields: [{ key: 'names', label: '要放進來的專案', type: 'checks', options: others.map((p) => ({ value: p.name, label: `${p.title || p.name}${p.category ? `（現在在 ${p.category}）` : ''}` })), value: [] }],
+      onSubmit: async (v) => { for (const n of v.names) await api('POST', '/api/projects/category', { name: n, category: cat }); },
+    }) },
+    '-',
+    { icon: '📤', label: '解散大項目', hint: '專案和對話都還在', run: () => { if (confirm(`解散大項目「${cat}」？\n裡面的專案會回到一般的位置，專案和對話都不會刪除。`)) api('POST', '/api/projects/category', { from: cat, to: '' }).catch((err) => alert(err.message)); } },
   ];
 }
 function messageMenu(m, img) {
@@ -1674,6 +1761,7 @@ document.addEventListener('contextmenu', (e) => {
   if ((el = t.closest('.msg[id^="m"]'))) { const m = state.messages.get(Number(el.id.slice(1))); if (m) { title = `${m.author} · #${m.id}`; items = messageMenu(m, t.closest('[data-img]')); } }
   else if ((el = t.closest('[data-task]'))) { title = `任務 #${el.dataset.task}`; items = taskMenu(Number(el.dataset.task)); }
   else if ((el = t.closest('[data-ch]'))) { title = '#' + el.dataset.ch; items = channelMenu(el.dataset.ch); }
+  else if ((el = t.closest('[data-cat]'))) { title = '🗂️ ' + el.dataset.cat; items = categoryMenu(el.dataset.cat); }
   else if ((el = t.closest('[data-proj]'))) { const p = proj(el.dataset.proj); title = `📁 ${p?.title || el.dataset.proj}${p?.archived ? '（已封存）' : ''}`; items = projectMenu(el.dataset.proj); }
   else if ((el = t.closest('[data-member]') || t.closest('#office [data-char]'))) { const n = el.dataset.member || el.dataset.char; if (!n.startsWith('npc:')) { title = n; items = memberMenu(n); } }
   else if ((el = t.closest('#office [data-rid]'))) {
@@ -1687,6 +1775,9 @@ document.addEventListener('contextmenu', (e) => {
       if (n) { title = n; items = memberMenu(n); }
       else { title = '空的工位'; items = [{ icon: '🪑', label: '調整座位', run: () => toggleSeats(true) }]; }
     }
+  } else if (t.closest('#hc')) {
+    title = '搜尋';
+    items = [ahItems()[2]];
   } else if (t.closest('#dock')) {
     title = '工具列';
     items = ahItems();
@@ -1715,7 +1806,7 @@ addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return isPalOpen() ? closePal() : openPal(); }
   if (e.key === '/' && !typing(e.target) && !$('#dlg').open) { e.preventDefault(); return openPal(); }
   if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { // Alt+↑↓: the previous / next tab
-    const tabs = state.recent.filter(chan), i = tabs.indexOf(state.channel);
+    const tabs = state.recent.filter(liveCh), i = tabs.indexOf(state.channel);
     if (tabs.length > 1) { e.preventDefault(); loadChannel(tabs[(i + (e.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length]); }
     return;
   }
@@ -1737,7 +1828,7 @@ function renderAll() { renderPeople(); renderChatBits(); renderMessages(); rende
 async function countUnread() { // how many new messages each conversation has since this browser last looked
   const todo = [];
   for (const c of state.channels) {
-    if (!c.last_id) continue;
+    if (!c.last_id || shelved(c.project)) continue;
     if (state.lastSeen[c.name] == null) state.lastSeen[c.name] = c.last_id; // never opened here: start as read
     else if (c.last_id > state.lastSeen[c.name]) todo.push(c);
   }

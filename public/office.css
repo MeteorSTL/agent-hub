@@ -12,7 +12,6 @@
 
 /* floor, walls, zone names painted on the floor */
 .ofloor { position: absolute; left: 0; top: 0; z-index: 0; }
-.ofl { position: absolute; z-index: 1; transform-origin: 0 0; transform: matrix(1, .5, -1, .5, 0, 0); font: 800 30px "Segoe UI", "Microsoft JhengHei", sans-serif; letter-spacing: .12em; color: rgba(70, 55, 40, .2); white-space: nowrap; pointer-events: none; }
 
 /* furniture: one svg per box, drawn in world coordinates (overflow visible) */
 .op { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
@@ -137,4 +136,8 @@
   -webkit-mask-composite: source-in; mask-composite: intersect; }
 :is(.opaint, .oenv.ground).night { opacity: 0; transition: opacity .6s; }
 :root[data-theme="dark"] :is(.opaint, .oenv.ground).night { opacity: 1; }
+/* what of the paintings stands in front of the building (the lamps' tops): over it; the day one gives way to the night one */
+.opaint.front { z-index: 5000; }
+.opaint.dayonly { transition: opacity .6s; }
+:root[data-theme="dark"] .opaint.dayonly { opacity: 0; }
 .op .hit polygon { fill-opacity: 0; } /* painted furniture: the box is only there to be clicked */

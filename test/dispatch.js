@@ -185,16 +185,20 @@ for (const tag of ['SIMULATE_SILENT', 'SIMULATE_SILENT_EMPTY']) {
 }
 assert.match(await (await import('node:fs')).promises.readFile(path.join(ROOT, 'lib', 'dispatcher.js'), 'utf8'), /\[不回覆\]/);
 
-step('成果頻道只用來報告：派工員的指示裡有這條；在成果頻道被叫時另外提醒它前情在工作頻道');
+step('成果頻道只用來報告：派工員的指示裡有這條；在成果頻道被叫時另外提醒它前情在工作頻道；指派任務後要 @ 對方');
 await rest('POST', '/api/projects', { name: 'rptproj', author: 'boss' });
 const ruleOf = async (channel) => {
   const q = await rest('POST', '/api/messages', { channel, author: 'boss', content: '@codex SHOW_REPORT_RULE' });
   await sleep(3000);
   return (await rest('GET', `/api/messages?channel=${encodeURIComponent(channel)}&after=${q.id}`)).find((m) => m.author === 'codex' && m.kind !== 'system')?.content;
 };
-assert.equal(await ruleOf('rptproj'), 'RULES:report:-');
-assert.equal(await ruleOf('rptproj-成果'), 'RULES:report:here');
-assert.equal(await ruleOf('general'), 'RULES:-:-', 'no project: no report rule');
+assert.equal(await ruleOf('rptproj'), 'RULES:report:-:task');
+assert.equal(await ruleOf('rptproj-成果'), 'RULES:report:here:task');
+assert.equal(await ruleOf('general'), 'RULES:-:-:task', 'no project: no report rule');
+// the task notice itself wakes no one (the rule above is how the assignee hears of it)
+const taskNotice = await rest('POST', '/api/tasks', { title: 'wake test', assignee: 'codex', project: 'rptproj', created_by: 'boss' });
+await sleep(2500);
+assert.ok(!(await rest('GET', `/api/messages?channel=rptproj&after=0`)).some((m) => m.author === 'codex' && m.kind !== 'system' && m.created_at >= taskNotice.created_at), 'assigning a task does not wake the assignee');
 
 step('專案設定「讓派工員自己掛提醒」：預設關；打開後指示裡有這條，叫它回工作頻道');
 const selfOf = async (channel) => {

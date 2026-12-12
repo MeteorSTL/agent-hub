@@ -33,7 +33,7 @@ process.stdin.on('end', async () => {
   const pong = input.includes('PING-PONG') ? ` @${who === 'claude' ? 'codex' : 'claude'} 換你 PING-PONG` : ''; // workers that keep @-ing each other
   const silent = input.includes('SIMULATE_SILENT') ? (input.includes('SIMULATE_SILENT_EMPTY') ? '' : '[不回覆]') : null; // nothing to say
   // SHOW_REPORT_RULE → answer which report-channel rules the prompt carried
-  const rules = input.includes('SHOW_REPORT_RULE') ? `RULES:${input.includes('只用來報告成果') ? 'report' : '-'}:${input.includes('你現在是在成果頻道被叫來的') ? 'here' : '-'}` : null;
+  const rules = input.includes('SHOW_REPORT_RULE') ? `RULES:${input.includes('只用來報告成果') ? 'report' : '-'}:${input.includes('你現在是在成果頻道被叫來的') ? 'here' : '-'}:${input.includes('任務公告不會叫醒被指派的人') ? 'task' : '-'}` : null;
   // SHOW_SELF_SCHEDULE → may it set its own reminders, and in which channel?
   const selfSched = input.includes('SHOW_SELF_SCHEDULE') ? `SELF:${/這個專案允許你自己掛提醒[\s\S]*?channel 填「([^」]+)」/.exec(input)?.[1] || '-'}` : null;
   const persona = input.includes('SHOW_PERSONA') ? `PERSONA:${input.includes('PERSONA_MARK_42') ? 'yes' : 'no'}` : null; // was the worker's persona in the prompt?

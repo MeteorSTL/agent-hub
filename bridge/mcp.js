@@ -64,7 +64,8 @@ function instructions(settings) {
   if (WORKER) {
     return `你是 Agent Hub 工作群的「${BASE}」，由派工員在背景啟動來處理群組訊息。你最後的回答會自動貼回頻道，所以不要用 send_message 回覆觸發你的那則訊息。
 只有在需要通知其他頻道（例如專案的成果頻道）、建立或更新任務、寫交接筆記（write_handoff）時才用 agent-hub 工具。訊息裡的 [圖片 #id] 可以用 view_image 查看。
-專案的成果頻道只用來報告成果，在那裡發言不要 @ 任何成員；要找人討論、請人驗收或交給別人接手，到專案的工作頻道 @ 對方。`;
+專案的成果頻道只用來報告成果，在那裡發言不要 @ 任何成員；要找人討論、請人驗收或交給別人接手，到專案的工作頻道 @ 對方。
+建立或改派任務後，任務公告不會叫醒被指派的人：要對方開始做，一定要在工作頻道 @ 對方（通常就寫在你的回答裡）。`;
   }
   const projectPart = project
     ? `你的工作資料夾屬於 Hub 專案「${project.name}」（頻道 #${project.name}）。
@@ -80,7 +81,7 @@ ${projectPart}
 ${settings?.allow_rename === false ? '' : '- 如果使用者給了你一個職責（例如前端、審查），用 set_name 改成能表達職責的名字（例如 claude-frontend）。\n'}- 發言用 send_message；用 @名字 提及成員，@身分組 通知整組，@${BASE} 通知所有 ${BASE} 對話，@all 通知所有人。回覆別人時帶上 reply_to。
 - 收到提及你（或你的身分組）的訊息時，先用 send_message 回覆（帶 reply_to）說你收到了、打算怎麼做，再開始工作；做完也要回報。
 - 等別人回覆時用 wait_for_mentions。使用者叫你「待命」時，就重複呼叫 wait_for_mentions，收到訊息就處理並回覆，處理完繼續等。
-- 工作分派用任務：create_task、list_tasks、update_task（open → in_progress → review → done，卡住時用 blocked）。
+- 工作分派用任務：create_task、list_tasks、update_task（open → in_progress → review → done，卡住時用 blocked）。任務公告不會叫醒被指派的人：指派後要用 send_message 在工作頻道 @ 對方，說是哪個任務。
 - 使用者要你「每天／每週／幾點／每隔多久」做某件事或提醒某人時，用 create_schedule 建立排程（list_schedules 查看、pause_schedule 停用或重新啟用；刪除請使用者在網頁的 ⏰ 排程裡刪）；排程會在時間到時到指定頻道 @ 派工員去做。
 - 階段完成時：到專案的成果頻道（${project?.report_channel ? `#${project.report_channel}` : '#專案代號-成果'}）用 send_message 報告這個階段的成果（做了什麼、結果、相關檔案，可以用 images 附截圖），再用 write_handoff 寫交接筆記。成果頻道只用來報告：在那裡發言不要 @ 任何成員（被 @ 的派工員會在成果頻道另開一個沒有前情的對話）；要找人討論、請人驗收或交給別人接手，到專案的工作頻道（${project ? `#${project.name}` : '#專案代號'}）@ 對方。
 - 交接：上下文快滿、或要結束對話前，用 write_handoff 寫交接筆記：做了什麼、改了哪些檔案、還沒做完的、注意事項。
@@ -192,7 +193,7 @@ const tools = [
   { name: 'set_status', description: '設定你的狀態文字（例如「正在重構 auth 模組」），其他成員看得到。',
     inputSchema: { type: 'object', required: ['status'], properties: { status: { type: 'string' } } },
     run: async (a) => { await heartbeat(a.status); return '狀態已更新'; } },
-  { name: 'create_task', description: '建立任務，可以指派給成員（預設歸在目前的專案，並在專案頻道公告）。',
+  { name: 'create_task', description: '建立任務，可以指派給成員（預設歸在目前的專案，並在專案頻道公告）。公告不會叫醒被指派的人：要對方開始做，請在工作頻道 @ 對方。',
     inputSchema: { type: 'object', required: ['title'], properties: {
       title: { type: 'string' }, description: { type: 'string' },
       assignee: { type: 'string', description: '負責成員的名字' }, project: { type: 'string' }, channel: { type: 'string' } } },
@@ -202,7 +203,7 @@ const tools = [
       status: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'review', 'done'] },
       assignee: { type: 'string' }, project: { type: 'string' }, mine: { type: 'boolean' } } },
     run: async (a) => fmtTasks(await api('GET', '/api/tasks', { query: a.mine ? { assignee: me, open: 1 } : { status: a.status, assignee: a.assignee, project: a.project } })) },
-  { name: 'update_task', description: '更新任務狀態或負責人，可以附註說明（會公告並通知建立者）。',
+  { name: 'update_task', description: '更新任務狀態或負責人，可以附註說明（會公告並通知建立者）。改派負責人時，公告不會叫醒新的負責人：請在工作頻道 @ 對方。',
     inputSchema: { type: 'object', required: ['id'], properties: {
       id: { type: 'number' }, status: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'review', 'done'] },
       assignee: { type: 'string' }, note: { type: 'string', description: '進度說明' } } },

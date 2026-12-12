@@ -26,6 +26,7 @@ process.stdin.on('end', async () => {
     if (fs.existsSync(mark)) limit = false; else { fs.mkdirSync(process.env.FAKE_HOME, { recursive: true }); fs.writeFileSync(mark, '1'); }
   }
   const noSession = input.includes('SIMULATE_NO_SESSION'); // fails before a conversation exists
+  if (input.includes('SIMULATE_AUTH_EXPIRED') && !codex && !agy) { console.log(JSON.stringify({ type: 'result', is_error: true, result: 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login to sign in again, or use claude setup-token and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs', session_id: after('--session-id') || after('--resume') })); return; }
   if (input.includes('SIMULATE_BAD_MODEL')) { console.log(JSON.stringify({ type: 'result', is_error: true, result: "There's an issue with the selected model (opus-5.5). It may not exist or you may not have access to it.", session_id: after('--session-id') })); return; }
   const soon = input.includes('SIMULATE_LIMIT_SOON'); // limit that resets right away
   const notes = [...input.matchAll(/筆記#(\d+)/g)].map((m) => m[1]);
@@ -40,7 +41,8 @@ process.stdin.on('end', async () => {
   // SHOW_COMPACT → where the hub told the CLI to compact
   const compactArg = args.map((a, i) => (args[i - 1] === '-c' && a.startsWith('model_auto_compact_token_limit=') ? a.split('=')[1] : null)).find(Boolean);
   const compact = input.includes('SHOW_COMPACT') ? `COMPACT_AT:${(agy ? process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE : codex ? compactArg : process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE) || '-'}` : null;
-  const text = compact ?? allowed ?? selfSched ?? persona ?? rules ?? silent ?? `fake reply from ${who}${resumed ? ` (resumed ${session})` : ''}${notes.length ? ` NOTES:${[...new Set(notes)].join(',')}` : ''}${pong}`;
+  const token = input.includes('SHOW_TOKEN') ? `TOKEN:${process.env.CLAUDE_CODE_OAUTH_TOKEN || '-'}` : null; // which login token did the hub hand over?
+  const text = token ?? compact ?? allowed ?? selfSched ?? persona ?? rules ?? silent ?? `fake reply from ${who}${resumed ? ` (resumed ${session})` : ''}${notes.length ? ` NOTES:${[...new Set(notes)].join(',')}` : ''}${pong}`;
   // USE<n> → write a transcript (same format as the real CLIs) saying n% of a 1000-token window is used;
   // COMPACT → also record an auto-compaction. Goes under FAKE_HOME, which the test hub reads instead of ~.
   const use = [...input.matchAll(/USE(\d+)/g)].at(-1)?.[1];

@@ -140,6 +140,25 @@ const badMsg = (await rest('GET', `/api/messages?channel=badmodel&after=${bad.id
 assert.match(badMsg, /模型改成正確名稱/);
 assert.doesNotMatch(badMsg, /說「繼續」/);
 
+step('Claude 登入過期：告訴你重新登入或改用長期權杖；放了 data/claude-token.txt 就交給派工員，不用重啟');
+const claudeSays = async (channel, content) => {
+  const q = await rest('POST', '/api/messages', { channel, author: 'boss', content: `@claude ${content}` });
+  await sleep(3000);
+  return (await rest('GET', `/api/messages?channel=${channel}&after=${q.id}`)).find((m) => m.author === 'claude')?.content;
+};
+const expired = await claudeSays('authch', 'SIMULATE_AUTH_EXPIRED');
+assert.match(expired, /登入過期[\s\S]*auth login[\s\S]*setup-token[\s\S]*claude-token\.txt/, 'says both ways to fix it');
+assert.doesNotMatch(expired, /說「繼續」|自動繼續/, 'nothing ran: nothing to continue');
+if (process.env.HUB_DATA) { // only with a throwaway data folder: never write into the real one
+  const fs = await import('node:fs');
+  const tokenFile = path.resolve(process.env.HUB_DATA, 'claude-token.txt');
+  if (!process.env.HUB_CLAUDE_OAUTH_TOKEN) assert.equal(await claudeSays('authch2', 'SHOW_TOKEN'), 'TOKEN:-', 'no token: the CLI uses its own login');
+  fs.writeFileSync(tokenFile, 'fake-token-123\r\n# anything after the first line is ignored\n');
+  assert.equal(await claudeSays('authch3', 'SHOW_TOKEN'), 'TOKEN:fake-token-123', 'handed to the worker, first line only, no restart');
+  assert.match(await claudeSays('authch4', 'SIMULATE_AUTH_EXPIRED'), /長期權杖無效或過期[\s\S]*setup-token/, 'a bad token says so');
+  fs.rmSync(tokenFile);
+}
+
 step('接力次數：你 @ 一次從 0 開始，AI 每回覆一次 +1，到上限就停');
 await rest('POST', '/api/dispatch', { max_depth: 3 });
 const ping = await rest('POST', '/api/messages', { channel: 'relay', author: 'boss', content: '@claude 開始 PING-PONG' });

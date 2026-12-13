@@ -3,6 +3,7 @@
 process.env.HUB_CONTINUE_MARGIN_MS ??= '500'; // the auto-started test hub inherits these: continue quickly
 process.env.HUB_CONTINUE_TICK_MS ??= '500';
 process.env.HUB_SCHEDULE_TICK_MS ??= '500';
+import './guard.js'; // never against a hub with real data
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';

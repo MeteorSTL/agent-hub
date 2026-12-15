@@ -270,6 +270,26 @@ assert.ok(g2msgs.some((m) => m.kind === 'system' && /gem[\s\S]*壓縮 2 次[\s\S
 assert.ok(g2msgs.some((m) => m.author === 'gem' && /🧹 已清除/.test(m.content)), 'handoff run happened');
 assert.equal(await gemMem(), undefined, 'memory cleared');
 await rest('POST', '/api/dispatch', { compact_pct: 0, clear_after: 0 });
+
+step('對話太大（Gemini 一次能送的圖片超過上限）：自動從頭開始並說明；整理後清除也不會卡住');
+await rest('POST', '/api/channels', { name: 'toobigch', author: 'boss' });
+assert.equal(await gemSay('@gem SHOW_RESTART', 'toobigch'), 'RESTART:no', 'first run: a new conversation');
+const tb = await rest('POST', '/api/messages', { channel: 'toobigch', author: 'boss', content: '@gem 再一次 SHOW_RESTART' });
+await sleep(4000);
+const tbMsgs = await rest('GET', `/api/messages?channel=toobigch&after=${tb.id}`);
+assert.ok(tbMsgs.some((m) => m.author === 'system' && /🧹 gem[\s\S]*累積了太多圖片[\s\S]*從頭開始/.test(m.content)), 'the channel is told why it starts over');
+assert.ok(!tbMsgs.some((m) => /執行失敗/.test(m.content)), 'no failure: it recovered by itself');
+const tbReply = tbMsgs.find((m) => m.author === 'gem' && m.kind !== 'system');
+assert.equal(tbReply?.content, 'RESTART:yes', 'answered in a new conversation, told that part of it may be done already');
+assert.equal(tbReply.reply_to, tb.id);
+// tidy-up (write a note, then clear) of a conversation that can't be opened: cleared without a note, not stuck
+await rest('POST', '/api/projects', { name: 'toobigproj', author: 'boss' });
+await gemSay('@gem 你好', 'toobigproj');
+const tbClr = await rest('GET', '/api/messages?channel=toobigproj&limit=1');
+await rest('POST', '/api/dispatch/memory/clear', { name: 'gem', channel: 'toobigproj', handoff: true });
+await sleep(4000);
+assert.ok((await rest('GET', `/api/messages?channel=toobigproj&after=${tbClr.at(-1).id}`)).some((m) => m.author === 'gem' && /太大[\s\S]*已直接清除記憶/.test(m.content)), 'cleared, and said so');
+assert.ok(!(await rest('GET', '/api/dispatch/memory')).some((m) => m.worker === 'gem' && m.channel === 'toobigproj'), 'memory is gone');
 await rest('POST', '/api/dispatch/worker/delete', { name: 'gem' });
 
 step('可以讀的網站：只開放列出的網域給 WebFetch，並告訴派工員');

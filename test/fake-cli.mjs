@@ -58,8 +58,13 @@ process.stdin.on('end', async () => {
       : { type: 'assistant', message: { usage: { input_tokens: Number(use) * 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
     fs.appendFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
+  if (agy && resumed && /toobig/.test(session)) { // a conversation with too many images in it: agy's own words
+    console.log(JSON.stringify({ event: 'init', conversation_id: session, init: { tools: [] } }));
+    console.log(JSON.stringify({ event: 'result', result: { conversation_id: session, status: 'ERROR', response: '', error: 'agent executor error: generating and executing: resolving message[248] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824' } }));
+    process.exitCode = 1; return;
+  }
   if (agy) {
-    const shown = input.includes('SHOW_AGY') ? `AGY:${after('--mode') || 'skip'}:${/mcp\(agent-hub/.test(after('--settings') || '') ? 'hubtools' : '-'}:${process.env.AGENT_NAME}:${process.env.HUB_WORKER}` : null;
+    const shown = input.includes('SHOW_RESTART') ? `RESTART:${input.includes('所以這次從頭開始') ? 'yes' : 'no'}` : input.includes('SHOW_AGY') ? `AGY:${after('--mode') || 'skip'}:${/mcp\(agent-hub/.test(after('--settings') || '') ? 'hubtools' : '-'}:${process.env.AGENT_NAME}:${process.env.HUB_WORKER}` : null;
     if (!(limit && noSession)) console.log(JSON.stringify({ event: 'init', conversation_id: session, init: { tools: [] } }));
     if (input.includes('COMPACT') && !input.includes('SHOW_COMPACT')) console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_type: 'checkpoint', state: 'DONE', usage: { input_tokens: 9999, output_tokens: 999 } } }));
     if (use) console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_type: 'agent_response', state: 'DONE', usage: { input_tokens: 5, cache_read_tokens: Number(use) * 10 - 10, output_tokens: 5 } } }));

@@ -21,9 +21,11 @@
 .op.on .led { fill: #5fe08a; }
 #office.editing .op[data-rid^="desk:"] polygon { cursor: grab; }
 
-/* nameplates on the desks' fronts (soft clay plaque aesthetic) */
+/* nameplates on the desks' fronts (skewed onto the desk face). #office.clay: the paintings are in the clay look (office.js TONES);
+   its rules for the plates and the boards weigh no more than the plain ones, so .me, .free and the like still win */
 .oplate { position: absolute; transform-origin: 0 0; transform: matrix(1, .5, 0, 1, 0, 0); display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
-  background: #fdf9f0; color: #54463b; border-radius: 7px; border-left: 6px solid var(--c, #d4c3ae); font: 700 15px "Segoe UI", "Microsoft JhengHei", sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; box-shadow: 0 2px 4px rgba(68, 52, 38, .14), inset 0 1px 0 rgba(255, 255, 255, .75); }
+  background: #fbf7ee; color: #4a3f35; border-radius: 4px; border-left: 6px solid var(--c, #c9b9a5); font: 700 15px "Segoe UI", "Microsoft JhengHei", sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; box-shadow: 0 1px 0 rgba(0, 0, 0, .15); }
+:where(#office.clay) .oplate { background: #fdf9f0; color: #54463b; border-radius: 7px; border-left-color: var(--c, #d4c3ae); box-shadow: 0 2px 4px rgba(68, 52, 38, .14), inset 0 1px 0 rgba(255, 255, 255, .75); }
 .oplate.off { opacity: .5; }
 .oplate.temp { border-left-style: dashed; font-style: italic; }
 .oplate.me { background: #3b3346; color: #fff; }
@@ -35,13 +37,18 @@
 
 /* the lobby wall: status screen and schedule board (skewed onto the x = 0 wall) */
 .oscreen, .oboard { position: absolute; transform-origin: 0 0; transform: matrix(1, -.5, 0, 1, 0, 0); box-sizing: border-box; cursor: pointer; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; overflow: hidden; }
-.oscreen { background: #2b2936; color: #e2f1ff; border: 6px solid #534d63; border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; box-shadow: 0 2px 6px rgba(45, 36, 56, .2); }
+.oscreen { background: #20252c; color: #d6ecff; border: 6px solid #3a3f47; border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
 .oscreen .sc-s { display: flex; justify-content: space-around; }
 .oscreen .sc-s div { display: flex; flex-direction: column; align-items: center; }
-.oscreen .sc-s b { font-size: 26px; line-height: 1.1; color: #9ad8ff; }
-.oscreen .sc-s span { font-size: 12px; opacity: .78; }
-.oscreen .sc-l { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #a7ebc0; }
-.oboard { background: #fdf8ee; color: #54463b; border: 6px solid #c9a176; border-radius: 10px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 5px rgba(72, 54, 36, .16); }
+.oscreen .sc-s b { font-size: 26px; line-height: 1.1; color: #8fd0ff; }
+.oscreen .sc-s span { font-size: 12px; opacity: .75; }
+.oscreen .sc-l { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9fe3b5; }
+.oboard { background: #f7f3e8; color: #4a3f35; border: 5px solid #b08a62; border-radius: 4px; padding: 6px 10px; font-size: 13px; }
+:where(#office.clay) .oscreen { background: #2b2936; color: #e2f1ff; border-color: #534d63; border-radius: 10px; box-shadow: 0 2px 6px rgba(45, 36, 56, .2); }
+:where(#office.clay) .oscreen .sc-s b { color: #9ad8ff; }
+:where(#office.clay) .oscreen .sc-s span { opacity: .78; }
+:where(#office.clay) .oscreen .sc-l { color: #a7ebc0; }
+:where(#office.clay) .oboard { background: #fdf8ee; color: #54463b; border: 6px solid #c9a176; border-radius: 10px; box-shadow: 0 2px 5px rgba(72, 54, 36, .16); }
 .oboard .sb-h { font-weight: 800; margin-bottom: 3px; }
 .oboard ol { margin: 0; padding: 0; list-style: none; }
 .oboard li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -115,8 +122,11 @@
    (No perspective() here: the office has none, and with it the browser draws the turning figure blurred when zoomed in.) */
 .bchar .bfig { position: absolute; inset: 0; z-index: var(--z); filter: var(--fx, none); } /* --fx: the light where they stand (office.js) */
 .ofx { position: absolute; }
-.bchar .bspr { position: absolute; inset: 0; overflow: hidden; transform: rotate(var(--rz, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .22s cubic-bezier(.45, .05, .55, .95); }
+.bchar .bspr { position: absolute; inset: 0; overflow: hidden; rotate: var(--rz, 0deg); transform: rotateY(var(--ry, 0deg)); transition: transform .22s cubic-bezier(.45, .05, .55, .95), rotate .22s cubic-bezier(.45, .05, .55, .95); }
 .bchar.left { --ry: 180deg; }
+/* a look with a "turn" picture turns through the views in it instead (.bturn, below); facing left is the same picture mirrored, at once */
+.bchar.turns .bspr { transform: none; transition-property: rotate; }
+.bchar.turns.left .bspr { transform: scaleX(-1); }
 .bchar.lie-x { --rz: 26.57deg; }
 .bchar.lie-y { --rz: -26.57deg; }
 /* sunk into a sofa (--up is below 0 by as much): what is under the cushion doesn't show, the edge round like a body's (the
@@ -136,6 +146,15 @@
 @keyframes bstrip { to { transform: translateX(calc(var(--n) * var(--dw) * -1)); } }
 .bchar .bl { position: absolute; inset: 0; --at: 0 calc(var(--r) * var(--dh) * -1); --size: 100% calc(var(--rows) * 100%);
   background: no-repeat var(--at) / var(--size); -webkit-mask: no-repeat var(--at) / var(--size); mask: no-repeat var(--at) / var(--size); }
+/* .mid: one of the views in between shows (--tf: which) in place of the strip, which plays on unseen. (The strip is hidden by its
+   opacity: it stays ready, and needn't be drawn again for the next step. The views are there all along, unseen: with display: none
+   the browser would fetch the picture only when they first turn, and for a moment there would be nobody. will-change: in a layer of
+   its own a view is as sharp as the strip when zoomed in.) */
+.bchar .bturn { visibility: hidden; position: absolute; inset: 0; will-change: transform; }
+.bchar .bturn .bl { --at: calc(var(--tf, 0) * var(--dw) * -1) 0; --size: calc(var(--turn-n) * 100%) 100%; }
+.bchar.mid .bturn { visibility: visible; }
+.bchar.turns .bstrip { will-change: opacity; }
+.bchar.mid .bstrip { opacity: 0; }
 /* colour layers: white in the mask = painted in the member's colour, multiplied over the (light grey) drawing */
 .bchar .bl.bt, .bchar .bl.bh { mix-blend-mode: multiply; }
 .bchar .bl.bt { background-color: var(--c); }
@@ -175,6 +194,6 @@
 .opaint.dayonly { transition: opacity .6s; }
 :root[data-theme="dark"] .opaint.dayonly { opacity: 0; }
 .op .hit polygon { fill-opacity: 0; } /* painted furniture: the box is only there to be clicked */
-/* cozy night harmonization for clay nameplates and back-wall windows */
-:root[data-theme="dark"] .oplate { filter: brightness(.78) saturate(.92); }
-:root[data-theme="dark"] .ofloor .owin-glass { fill: #253655; }
+/* the clay look's nameplates and back-wall windows at night */
+:root[data-theme="dark"] #office.clay .oplate { filter: brightness(.78) saturate(.92); }
+:root[data-theme="dark"] #office.clay .owin-glass { fill: #253655; }

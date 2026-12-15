@@ -47,13 +47,22 @@ window.office = (() => {
     if (inGroup) Object.assign(p, { g: inGroup.g, a: inGroup.a, v: inGroup.v, gi: inGroup.n++ });
     PIECES.push(p); return p;
   };
-  const GLASS = '#c3dff0';
+  // What the code draws of the building itself (glass, walls, windows) goes with the paintings of everything else: scene.json's
+  // "style" picks the set, "clay" or none. The nameplates and the boards do the same in office.css (#office.clay).
+  // win: the window frame's width, the bars', the sill's: how far it sticks out, its top, its underside (tiles)
+  const TONES = {
+    plain: { glass: '#b9d6ea', glassOp: 0.42, plinth: ['#cdc5b5', '#b8b0a0'], floor: '#e6e3dc', walls: ['#f5f3ef', '#e2dfd8'], shadow: ['#3a2f20', 0.08], skirting: [0.18, '#cfc8bb', '#c4bdaf'],
+      tops: ['#bdb5a6', '#a9a192', '#b3ab9c'], sky: ['#a9d2ee', '#e2f1fb'], glint: 0.3, frame: '#ddd6c9', sill: ['#f1ece2', '#c9c1b3'], win: [0.1, 0.05, 0.18, 0.17, 0.07] },
+    clay: { glass: '#c3dff0', glassOp: 0.36, plinth: ['#dfd4c2', '#cabca7'], floor: '#eee8dc', walls: ['#faf5ec', '#ece4d7'], shadow: ['#5c4b37', 0.07], skirting: [0.2, '#e2d7c6', '#d6cab8'],
+      tops: ['#d6cab8', '#c0b29e', '#cabca8'], sky: ['#b8dff5', '#ebf6fd'], glint: 0.34, frame: '#e7decb', sill: ['#f6f0e4', '#d6cbb8'], win: [0.11, 0.055, 0.19, 0.18, 0.06] },
+  };
+  const tone = () => TONES[SCENE?.style] || TONES.plain;
   function glass(x0, y0, x1, y1) { // a straight glass wall, cut into tile-long panes so people layer right against it
     group(null);
     const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) - 1e-6);
     for (let k = 0; k < n; k++) {
       const xa = x0 + (x1 - x0) * k / n, ya = y0 + (y1 - y0) * k / n, xb = x0 + (x1 - x0) * (k + 1) / n, yb = y0 + (y1 - y0) * (k + 1) / n;
-      add(x0 === x1 ? xa - 0.06 : xa, y0 === y1 ? ya - 0.06 : ya, x0 === x1 ? 0.12 : xb - xa, y0 === y1 ? 0.12 : yb - ya, WALL - 0.5, GLASS, { op: 0.36 });
+      add(x0 === x1 ? xa - 0.06 : xa, y0 === y1 ? ya - 0.06 : ya, x0 === x1 ? 0.12 : xb - xa, y0 === y1 ? 0.12 : yb - ya, WALL - 0.5, TONES.plain.glass, { op: TONES.plain.glassOp, glass: true });
     }
   }
   // lounge: a counter with the coffee machine, a fridge, a round table with two stools, a sofa, a plant
@@ -230,7 +239,7 @@ window.office = (() => {
       for (const [n, a] of Object.entries(c.anims || {})) {
         if (!ANIMS.includes(n)) continue;
         const frames = Math.max(1, Math.floor(+a?.frames) || 1);
-        anims[n] = { r: Math.max(0, Math.floor(+a?.row) || 0), n: frames, t: frames / Math.max(0.1, +a?.fps || 4) };
+        anims[n] = { r: Math.max(0, Math.floor(+a?.row) || 0), n: frames, t: frames / Math.max(0.1, +a?.fps || 4), front: a?.view === 'front' };
       }
       anims.idle ||= Object.values(anims)[0] || { r: 0, n: 1, t: 1 };
       anims.chatcoffee ||= anims.coffee; anims.chatsnack ||= anims.snack; // chatting over a mug or a cookie: else the plain coffee / snack row
@@ -239,6 +248,7 @@ window.office = (() => {
       want(c.src, (u, img) => { Object.assign(e, { src: u, cols: img.naturalWidth / fw, rows: img.naturalHeight / fh }); art.chars[k] = e; });
       want(c.tint, (u) => { e.tint = u; });
       want(c.hair, (u) => { e.hair = u; });
+      if (!c.tint && !c.hair) want(c.turn?.src, (u, img) => { e.turn = { src: u, n: Math.max(1, Math.min(Math.floor(+c.turn.frames) || 1, Math.round(img.naturalWidth / fw))) }; }); // the views they turn round through (a picture without colour layers)
     }
     await Promise.all(jobs);
     console.info(`office art: "${art.name}" — ${Object.keys(art.chars).length} 個小人`);
@@ -246,7 +256,7 @@ window.office = (() => {
   }
   const cu = (u) => `url('${u.replace(/'/g, '%27')}')`;
   // ---------- painted scenery: optional (public/office-art/scene/scene.json, made by art-src/scene/cut.py) ----------
-  // { box: [x, y, w, h] (world px the surroundings paintings cover), day, night: those paintings, edge: { day, night }: the
+  // { style: "clay" if the paintings are in the clay look (see TONES), box: [x, y, w, h] (world px the surroundings paintings cover), day, night: those paintings, edge: { day, night }: the
   //   colour round their edges, ground: { day, night: { lawn, pave, road } }: the paintings' ground colours (the plain ground drawn round
   //   it for windows wider than it), front: { day, night }: what of the paintings stands in front of the building and reaches
   //   over it on screen (the street lamps' tops), transparent elsewhere, same size and place, put over the building, floors: { <zone>|work|wall: { src, span: tiles one copy covers } }: textures that repeat,
@@ -262,7 +272,7 @@ window.office = (() => {
     const url = (p) => (typeof p === 'string' && p ? new URL(p, location.origin + '/office-art/').href : null);
     const nums = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isFinite(+v)) ? a.map(Number) : null;
     const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : null);
-    const s = { box: nums(m.box, 4) || ENV_BOX, day: url(m.day), night: url(m.night), edge: { day: hex(m.edge?.day), night: hex(m.edge?.night) }, floors: {}, furniture: {} };
+    const s = { style: m.style === 'clay' ? 'clay' : '', box: nums(m.box, 4) || ENV_BOX, day: url(m.day), night: url(m.night), edge: { day: hex(m.edge?.day), night: hex(m.edge?.night) }, floors: {}, furniture: {} };
     s.front = { day: s.day && url(m.front?.day), night: s.night && url(m.front?.night) };
     const ground = (g = {}, lawn) => ({ lawn: hex(g.lawn) || lawn, pave: hex(g.pave), road: hex(g.road) }); // the flat ground round a painting, in its colours
     s.ground = { day: ground(m.ground?.day, s.edge.day), night: ground(m.ground?.night, s.edge.night) };
@@ -411,9 +421,10 @@ window.office = (() => {
   }
   const texFill = (k, c, id = k) => (SCENE?.floors?.[k] ? `url(#otx-${id})` : c);
   function floorInner() {
-    // the plinth: the office floor stands a step above the ground outside; you see its two front edges (warm clay diorama palette)
-    let s = texDefs() + poly([[0, GD, GZ], [GW, GD, GZ], [GW, GD, 0], [0, GD, 0]], '#dfd4c2') + poly([[GW, 0, GZ], [GW, GD, GZ], [GW, GD, 0], [GW, 0, 0]], '#cabca7');
-    s += poly([[0, 0, 0], [GW, 0, 0], [GW, GD, 0], [0, GD, 0]], texFill('work', '#eee8dc'));
+    const c = tone(), sk = c.skirting[0];
+    // the plinth: the office floor stands a step above the ground outside; you see its two front edges
+    let s = texDefs() + poly([[0, GD, GZ], [GW, GD, GZ], [GW, GD, 0], [0, GD, 0]], c.plinth[0]) + poly([[GW, 0, GZ], [GW, GD, GZ], [GW, GD, 0], [GW, 0, 0]], c.plinth[1]);
+    s += poly([[0, 0, 0], [GW, 0, 0], [GW, GD, 0], [0, GD, 0]], texFill('work', c.floor));
     if (!SCENE?.floors?.work) { // plain floor: faint lines every two tiles
       for (let x = 2; x < GW; x += 2) s += `<line x1="${P(x, 0)[0]}" y1="${P(x, 0)[1]}" x2="${P(x, GD)[0]}" y2="${P(x, GD)[1]}" stroke="#000" stroke-opacity=".035"/>`;
       for (let y = 2; y < GD; y += 2) s += `<line x1="${P(0, y)[0]}" y1="${P(0, y)[1]}" x2="${P(GW, y)[0]}" y2="${P(GW, y)[1]}" stroke="#000" stroke-opacity=".035"/>`;
@@ -421,24 +432,25 @@ window.office = (() => {
     for (const z of ZONES) s += poly([[z.x, z.y, 0], [z.x + z.w, z.y, 0], [z.x + z.w, z.y + z.d, 0], [z.x, z.y + z.d, 0]], texFill(z.k, z.c));
     // the two back walls (the front ones are left out so you can see in), their tops, and the windows
     const wallR = [[0, 0, 0], [GW, 0, 0], [GW, 0, WALL], [0, 0, WALL]], wallL = [[0, 0, 0], [0, GD, 0], [0, GD, WALL], [0, 0, WALL]];
-    s += poly(wallR, texFill('wall', '#faf5ec', 'wall-wallR')) + poly(wallL, texFill('wall', '#ece4d7', 'wall-wallL'));
-    if (SCENE?.floors?.wall) s += poly(wallL, '#5c4b37', ' fill-opacity=".07"'); // the left wall is gently in warm clay shadow
-    s += poly([[0, 0, 0.2], [GW, 0, 0.2], [GW, 0, 0], [0, 0, 0]], '#e2d7c6') + poly([[0, 0, 0.2], [0, GD, 0.2], [0, GD, 0], [0, 0, 0]], '#d6cab8'); // soft clay skirting
-    s += poly([[-0.25, -0.25, WALL], [GW, -0.25, WALL], [GW, 0, WALL], [0, 0, WALL], [0, GD, WALL], [-0.25, GD, WALL]], '#d6cab8');
-    s += poly([[GW, -0.25, WALL], [GW, 0, WALL], [GW, 0, GZ], [GW, -0.25, GZ]], '#c0b29e') + poly([[-0.25, GD, WALL], [0, GD, WALL], [0, GD, GZ], [-0.25, GD, GZ]], '#cabca8');
-    s += '<defs><linearGradient id="owin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8dff5"/><stop offset="1" stop-color="#ebf6fd"/></linearGradient></defs>';
+    s += poly(wallR, texFill('wall', c.walls[0], 'wall-wallR')) + poly(wallL, texFill('wall', c.walls[1], 'wall-wallL'));
+    if (SCENE?.floors?.wall) s += poly(wallL, c.shadow[0], ` fill-opacity="${c.shadow[1]}"`); // the left wall is a little in shadow
+    s += poly([[0, 0, sk], [GW, 0, sk], [GW, 0, 0], [0, 0, 0]], c.skirting[1]) + poly([[0, 0, sk], [0, GD, sk], [0, GD, 0], [0, 0, 0]], c.skirting[2]); // skirting
+    s += poly([[-0.25, -0.25, WALL], [GW, -0.25, WALL], [GW, 0, WALL], [0, 0, WALL], [0, GD, WALL], [-0.25, GD, WALL]], c.tops[0]);
+    s += poly([[GW, -0.25, WALL], [GW, 0, WALL], [GW, 0, GZ], [GW, -0.25, GZ]], c.tops[1]) + poly([[-0.25, GD, WALL], [0, GD, WALL], [0, GD, GZ], [-0.25, GD, GZ]], c.tops[2]);
+    s += `<defs><linearGradient id="owin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c.sky[0]}"/><stop offset="1" stop-color="${c.sky[1]}"/></linearGradient></defs>`;
     for (const [a, b] of [[9.5, 15], [15.5, 21]]) s += windowSvg(true, a, b, 1.1, 2.7);
     s += windowSvg(false, 1.5, 5, 1.2, 2.7);
     return s;
   }
   function windowSvg(onX, a, b, z0, z1) { // a window in a back wall (the y = 0 one, else the x = 0 one): frame, sky, a glint, mullions, the sill
     const at = (u, z) => (onX ? [u, 0, z] : [0, u, z]), q = (u0, u1, za, zb) => [at(u0, za), at(u1, za), at(u1, zb), at(u0, zb)];
-    let s = poly(q(a - 0.11, b + 0.11, z0 - 0.11, z1 + 0.11), '#e7decb') + poly(q(a, b, z0, z1), 'url(#owin)', ' class="owin-glass"');
+    const c = tone(), [fr, bar, out, top, under] = c.win;
+    let s = poly(q(a - fr, b + fr, z0 - fr, z1 + fr), c.frame) + poly(q(a, b, z0, z1), 'url(#owin)', ' class="owin-glass"');
     const n = Math.max(1, Math.round((b - a) / 1.8));
-    for (let k = 1; k < n; k++) { const u = a + (b - a) * k / n; s += poly(q(u - 0.055, u + 0.055, z0, z1), '#e7decb'); }
+    for (let k = 1; k < n; k++) { const u = a + (b - a) * k / n; s += poly(q(u - bar, u + bar, z0, z1), c.frame); }
     const g = a + (b - a) / n * 0.3;
-    s += poly([at(g, z1), at(g + 0.45, z1), at(g + 0.05, z0), at(g - 0.4, z0)], '#fff', ' fill-opacity=".34"');
-    return s + poly(q(a - 0.19, b + 0.19, z0 - 0.18, z0 - 0.1), '#f6f0e4') + poly(q(a - 0.19, b + 0.19, z0 - 0.1, z0 - 0.06), '#d6cbb8');
+    s += poly([at(g, z1), at(g + 0.45, z1), at(g + 0.05, z0), at(g - 0.4, z0)], '#fff', ` fill-opacity="${c.glint}"`);
+    return s + poly(q(a - out, b + out, z0 - top, z0 - 0.1), c.sill[0]) + poly(q(a - out, b + out, z0 - 0.1, z0 - under), c.sill[1]);
   }
 
   // ---------- around the building: a park ----------
@@ -591,7 +603,9 @@ window.office = (() => {
   }
   const svgAt = (cls, [x, y, w, h], inner, style = '') => `<svg class="${cls}" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}" style="left:${x}px;top:${y}px${style}">${inner}</svg>`;
   function buildScene() {
-    const S = SCENE, root = $root(), [bx, by, bw, bh] = S?.box || [];
+    const S = SCENE, root = $root(), [bx, by, bw, bh] = S?.box || [], { glass, glassOp } = tone();
+    for (const p of PIECES) if (p.glass) { p.c = glass; p.op = glassOp; }
+    root.classList.toggle('clay', S?.style === 'clay');
     const painting = (src, cls) => `<div class="opaint${cls}" style="left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;background-image:${cu(src)}"></div>`;
     let h = !S?.day ? svgAt('oenv', ENV, envBackInner()) : svgAt('oenv ground', ENV, groundInner(S.ground.day)) + painting(S.day, '')
       + (S.night ? svgAt('oenv ground night', ENV, groundInner(S.ground.night)) + painting(S.night, ' night') : ''); // the night ones fade in over the day ones
@@ -747,7 +761,7 @@ window.office = (() => {
   // ---------- people: one element each, kept between redraws so walking and animations keep going ----------
   // Positions are tiles (x, y, z above the floor); the element sits on the feet (a sprite's frame bottom is its feet,
   // or the mattress when sleeping).
-  const chars = new Map(); // name -> { name, el, tag, x, y, z, pose, act, left, onSeat, lie, off, hop, up, goal, gen, timer, path, arrive, leaving }
+  const chars = new Map(); // name -> { name, el, tag, x, y, z, pose, act, left, view, aim, from, turnAt, pace, onSeat, lie, off, hop, up, goal, gen, timer, path, arrive, leaving }
   let scene = null, layer = null;
   const SPEED = 2.2, HOP = 0.42; // tiles per second; seconds a hop onto or off a seat takes
   function place(st, deferSort = false) {
@@ -766,9 +780,43 @@ window.office = (() => {
     if (st.lie) st.left = st.lie === 'y'; // the sheets' sleepers lie with the head on the left: turned round on a bed, where the pillow is on the right
   }
   let hlSet = null; // members the page picks out (a status pill, the team-list row under the mouse); everyone else fades
+  // Turning round. A look with a "turn" picture has the views in between. st.view is the one that shows: 0 the front (an idle drawn
+  // from the front), 1 to n that picture's frames, n + 1 three-quarter (the sheet's row of what they are doing), below 0 the same
+  // ones mirrored, facing left. st.aim is the one they are turning to; tick brings up the ones on the way, one by one. Without
+  // such a picture the figure flips over like a paper doll instead (office.css).
+  const TURN = 50; // ms each view shows
+  const nextView = (st) => { st.view = st.view + Math.sign(st.aim - st.view) || Math.sign(st.aim); }; // from one side to the other the front is left out: the views next to it are one even step apart
+  function turning(st, now) { // the next view once it is due; true while they are still turning
+    if (st.turnAt == null) return false;
+    st.turnAt ||= now + TURN; // begun since the last frame: paint has put up the first one
+    const was = st.view;
+    for (; st.view !== st.aim && now >= st.turnAt; st.turnAt += TURN) nextView(st);
+    if (st.view !== was) paint(st);
+    return st.turnAt != null;
+  }
+  function heading(st, on) { // faces the way the next stretch of their path goes; straight up or down the screen: the way they do already
+    const [tx, ty] = st.path[0], dx = tx - st.x, dy = ty - st.y, d = Math.hypot(dx, dy), was = st.face;
+    if (st.hop || d < 1e-3) return;
+    st.face = [dx / d, dy / d];
+    st.pace = on && was ? Math.max(0, was[0] * dx + was[1] * dy) / d / 2 : 0; // how fast they walk on while they turn: the sharper the bend, the slower; setting out, they turn first
+    if (Math.abs(dx - dy) > 0.12 * d && st.left !== (dx - dy < 0)) { st.left = dx - dy < 0; paint(st); }
+  }
   function paint(st, a) {
-    const pose = st.hop ? 'idle' : st.path?.length ? 'walk' : st.pose || 'idle';
-    st.el.className = `bchar ${pose}${st.art ? ' bart' : ''}${st.art?.model ? ' m3d' : ''}${st.name === me ? ' me' : ''}${st.act ? ` act-${st.act}${!st.art || st.art.anims[st.act] === st.art.anims.idle ? ' prop' : ''}` : ''}${st.left ? ' left' : ''}${st.lie && pose === 'sleep' ? ' lie-' + st.lie : ''}${st.up < -0.01 ? ' sunk' : ''}${st.under > 0 ? ' raised' : ''}${hlSet ? (hlSet.has(st.name) ? ' hl' : ' dimmed') : ''}${st.found > Date.now() ? ' found' : ''}`;
+    const hop = !!st.hop || st.path?.[0]?.[2] != null; // in a hop, or about to
+    const pose = hop ? 'idle' : st.path?.length ? 'walk' : st.pose || 'idle', turn = st.art?.turn;
+    let left = st.left, mid = false;
+    if (turn) {
+      if (st.turnAt === 0) { st.view = st.from; st.turnAt = null; } // begun since the last frame: what they do has changed again before it showed
+      const front = pose === 'sleep' || (!hop && st.art.anims[st.act || pose].front);
+      st.aim = front ? 0 : (hop ? turn.n : turn.n + 1) * (left ? -1 : 1); // (they hop standing half turned that way)
+      if (st.view == null || pose === 'sleep') st.view = st.aim; // nobody turns lying down
+      if (st.view !== st.aim && st.turnAt == null) { st.from = st.view; nextView(st); st.turnAt = 0; } // a turn begins
+      if (st.view === st.aim) st.turnAt = null;
+      if (st.view) left = st.view < 0;
+      mid = st.view !== 0 && Math.abs(st.view) <= turn.n;
+      if (mid) st.el.style.setProperty('--tf', Math.abs(st.view) - 1);
+    } else st.view = st.turnAt = null;
+    st.el.className = `bchar ${pose}${st.art ? ' bart' : ''}${st.art?.model ? ' m3d' : ''}${turn ? ' turns' : ''}${mid ? ' mid' : ''}${st.name === me ? ' me' : ''}${st.act ? ` act-${st.act}${!st.art || st.art.anims[st.act] === st.art.anims.idle ? ' prop' : ''}` : ''}${left ? ' left' : ''}${st.lie && pose === 'sleep' ? ' lie-' + st.lie : ''}${st.up < -0.01 ? ' sunk' : ''}${st.under > 0 ? ' raised' : ''}${hlSet ? (hlSet.has(st.name) ? ' hl' : ' dimmed') : ''}${st.found > Date.now() ? ' found' : ''}`;
     if (a) st.tag.innerHTML = tagHtml(a, st);
   }
   const SIGNS = { coffee: '☕ 喝咖啡', read: '📖 看書', snack: '🍪 吃點心', chat: '💬 聊天中', chatcoffee: '☕ 一起喝咖啡', chatsnack: '🍪 一起吃點心' };
@@ -785,15 +833,16 @@ window.office = (() => {
     if (!art) return `<div class="head"></div><div class="body"></div><div class="legs"></div>${zz}`;
     if (art.model) return `<canvas class="b3d"></canvas>${zz}`;
     const m = (u, cls) => (u ? `<i class="bl ${cls}" style="-webkit-mask-image:${cu(u)};mask-image:${cu(u)}"></i>` : '');
-    const strip = (i) => `<div class="bspr"><div class="bstrip">${i}</div></div>`;
+    const pic = (u) => `<i class="bl" style="background-image:${cu(u)}"></i>`;
+    const strip = (i, turn) => `<div class="bspr"><div class="bstrip">${i}</div>${art.turn ? `<div class="bturn">${turn(art.turn.src)}</div>` : ''}</div>`;
     // the soft shadow at the feet, the shadow the body throws (the same picture in black, laid down by the CSS), the figure
-    return `<div class="bgs"></div><div class="bcs">${strip(m(art.src, 'bk'))}</div><div class="bfig">${strip(`<i class="bl" style="background-image:${cu(art.src)}"></i>${m(art.tint, 'bt')}${m(art.hair, 'bh')}`)}</div>${zz}`;
+    return `<div class="bgs"></div><div class="bcs">${strip(m(art.src, 'bk'), (u) => m(u, 'bk'))}</div><div class="bfig">${strip(`${pic(art.src)}${m(art.tint, 'bt')}${m(art.hair, 'bh')}`, pic)}</div>${zz}`;
   }
-  const SPRITE_VARS = ['--dw', '--dh', '--cols', '--rows', ...ANIMS.flatMap((n) => [`--${n}-r`, `--${n}-n`, `--${n}-t`])];
+  const SPRITE_VARS = ['--dw', '--dh', '--cols', '--rows', '--turn-n', ...ANIMS.flatMap((n) => [`--${n}-r`, `--${n}-n`, `--${n}-t`])];
   function setSpriteVars(el, art) {
     if (!art) { for (const v of SPRITE_VARS) el.style.removeProperty(v); return; }
     const s = (v, x) => el.style.setProperty(v, x);
-    s('--dw', art.dw + 'px'); s('--dh', art.dh + 'px'); s('--cols', art.cols); s('--rows', art.rows);
+    s('--dw', art.dw + 'px'); s('--dh', art.dh + 'px'); s('--cols', art.cols); s('--rows', art.rows); s('--turn-n', art.turn?.n || 1);
     for (const n of ANIMS) { const a = art.anims[n]; s(`--${n}-r`, a.r); s(`--${n}-n`, a.n); s(`--${n}-t`, a.t + 's'); }
   }
   const nap = (st, ms) => new Promise((res) => { st.timer = setTimeout(res, ms); });
@@ -807,9 +856,10 @@ window.office = (() => {
       const off = st.off || [], via = s.via || [], step = (q, left) => Object.assign([...q], { off: left });
       st.path = [...off.map((q, k) => step(q, off.slice(k + 1))), ...findPath(off.at(-1) || [st.x, st.y], via[0] || s.at), ...via.map((q, k) => step(q, via.slice(0, k + 1).reverse()))];
       if (via.length) st.path.push([...s.at, s.z || 0]);
-      st.arrive = res; st.hop = null; st.to = s; st.onSeat = null; st.lie = null; st.act = null; st.facing = null;
+      for (let q; (q = st.path[0]) && q[2] == null && Math.hypot(q[0] - st.x, q[1] - st.y) < 1e-3; st.path.shift()) if (q.off) st.off = q.off; // there already: they turn straight to where they go from here
+      st.arrive = res; st.hop = null; st.to = s; st.onSeat = null; st.pose = 'idle'; st.lie = null; st.act = null; st.facing = null;
       if (!off.length) st.z = 0;
-      if (!st.path.length) { st.path = null; st.arrive = null; sortLayers(); res(); }
+      if (st.path.length) heading(st); else { st.path = null; st.arrive = null; sortLayers(); res(); }
       paint(st);
     });
   }
@@ -882,16 +932,15 @@ window.office = (() => {
     const dt = Math.min(0.5, (now - (lastT || now)) / 1000); lastT = now;
     let moved = false;
     for (const st of chars.values()) {
+      const turns = turning(st, now);
       if (!st.path?.length) continue;
+      const pace = turns && st.path[0][2] == null ? st.pace : 1; // (a hop doesn't wait for the turn)
+      if (!pace) continue;
       moved = true;
-      let t = dt; // seconds left to spend
+      let t = dt * pace; // seconds left to spend
       while (t > 1e-6 && st.path.length) {
         const to = st.path[0], [tx, ty, tz] = to, dx = tx - st.x, dy = ty - st.y, dist = Math.hypot(dx, dy);
         const there = () => { st.x = tx; st.y = ty; st.path.shift(); if (to.off) st.off = to.off; };
-        if (!st.hop && dist > 1e-3) {
-          st.face = [dx, dy];
-          if (Math.abs(dx - dy) > 0.12 * dist && st.left !== (dx - dy < 0)) { st.left = dx - dy < 0; st.el.classList.toggle('left', st.left); } // straight up or down the screen: keep facing the way they do
-        }
         if (tz != null) { // a hop: up in an arc over the edge of the seat, and down on the spot
           if (!st.hop) {
             const top = Math.max(st.z, tz, surface(st.x, st.y), surface(tx, ty)) + 0.15;
@@ -902,11 +951,13 @@ window.office = (() => {
           const h = st.hop, use = Math.min(t, (1 - h.u) * HOP);
           t -= use; h.u = Math.min(1, h.u + use / HOP);
           st.x = h.x + (tx - h.x) * h.u; st.y = h.y + (ty - h.y) * h.u; st.z = h.z + (tz - h.z) * h.u + h.a * h.u * (1 - h.u);
-          if (h.u > 1 - 1e-6) { there(); st.z = tz; st.hop = null; if (st.path.length) paint(st); }
-        } else if (dist <= SPEED * t) { there(); t -= dist / SPEED; } else { st.x += dx / dist * SPEED * t; st.y += dy / dist * SPEED * t; t = 0; }
+          if (h.u > 1 - 1e-6) { there(); st.z = tz; st.hop = null; if (st.path.length) { heading(st); paint(st); } }
+        } else if (dist <= SPEED * t) { there(); t -= dist / SPEED; if (st.path.length) heading(st, true); } else { st.x += dx / dist * SPEED * t; st.y += dy / dist * SPEED * t; t = 0; }
+        if (st.turnAt === 0 && !st.hop) break; // the way bends, and they turn round: from the next frame on at that pace
       }
       place(st, true);
       if (!st.path.length) { st.path = null; const r = st.arrive; st.arrive = null; paint(st); r?.(); }
+      if (st.turnAt === 0) st.turnAt = now + TURN; // a turn begun just now shows from this frame on
     }
     if (moved) sortLayers();
   }
@@ -958,7 +1009,7 @@ window.office = (() => {
       st.art = charArt(a);
       const look = st.art?.key || '';
       if (st.look !== look || fresh) {
-        st.look = look;
+        st.look = look; st.view = st.turnAt = null;
         st.el.innerHTML = `<div class="btag"></div>${figHtml(st.art)}`; // not .tag: the page styles that as a badge
         st.tag = st.el.firstChild;
         setSpriteVars(st.el, st.art);
@@ -1234,10 +1285,10 @@ window.office = (() => {
     { value: 'sleep', label: '香甜熟睡 u_u' },
     { value: 'blush', label: '害羞臉紅' },
   ];
+  const exprOptions = () => (Object.values(ART?.chars || {}).some((c) => c.model) ? EXPR_OPTIONS : []); // only a 3D figure has them: nothing to choose in an art set without one
   function exprField(value = 'auto') {
-    return [{ key: 'expr', type: 'select', label: '3D 表情差分', value: value || 'auto', options: EXPR_OPTIONS }];
+    return exprOptions().length ? [{ key: 'expr', type: 'select', label: '3D 表情差分', value: value || 'auto', options: EXPR_OPTIONS }] : [];
   }
-  const exprOptions = () => EXPR_OPTIONS;
   const getExpr = (name) => L?.exprs?.[name] || 'auto';
   function setExpr(name, expr) {
     if (expr == null || !L) return;
@@ -1308,7 +1359,7 @@ window.office = (() => {
         if (c.seat) test.settle(st, c.seat, c.pose, c.act);
         if (c.lookAt) face(st, c.lookAt);
         if (c.left != null) st.left = c.left;
-        place(st, true); paint(st);
+        st.view = st.turnAt = null; place(st, true); paint(st);
       });
       sortLayers();
     },

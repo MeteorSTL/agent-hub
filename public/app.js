@@ -788,9 +788,14 @@ function setBadge(k, n, title) {
   b.hidden = !n; b.textContent = n > 99 ? '99+' : n;
   if (title !== undefined) b.parentElement.title = n ? `${b.parentElement.dataset.tip}（${title}）` : b.parentElement.dataset.tip;
 }
+// Conversations with unread messages that you can open, newest first: not archived, not in an archived project (those
+// are out of sight, so they must not count), and the open one only while the chat is folded away.
+const unreadConvs = () => state.channels.filter((c) => state.unread[c.name] > 0 && !c.archived && !shelved(c.project) && !(c.name === state.channel && chatOpen()))
+  .sort((a, b) => (b.last_id || 0) - (a.last_id || 0));
+const cntHtml = (u) => (u ? `<span class="cnt">${u > 99 ? '99+' : u}</span>` : '');
 function renderDock() {
-  const unread = Object.entries(state.unread).reduce((n, [c, k]) => n + (c === state.channel && chatOpen() ? 0 : k || 0), 0);
-  setBadge('chat', unread);
+  const ur = unreadConvs(), unread = ur.reduce((n, c) => n + state.unread[c.name], 0);
+  setBadge('chat', unread, ur.slice(0, 3).map((c) => '#' + c.name).join('、') + (ur.length > 3 ? ` 等 ${ur.length} 個對話` : ''));
   const review = state.tasks.filter((t) => t.status === 'review').length;
   setBadge('tasks', review, `${review} 件待審`);
   $('#edgeB').classList.toggle('alert', unread + review > 0);
@@ -799,12 +804,33 @@ function renderDock() {
 $('#dock').onclick = (e) => {
   const b = e.target.closest('[data-dock]'); if (!b) return;
   const k = b.dataset.dock;
-  if (k === 'chat') { if (sheet) { closeSheet(); setChat(true); } else setChat(!chatOpen()); }
+  if (k === 'chat') {
+    if (unreadShut) unreadShut = false; // this press closed the list of unread conversations: leave it at that
+    else if (unreadConvs().length) unreadMenu(b);
+    else if (sheet) { closeSheet(); setChat(true); } else setChat(!chatOpen());
+  }
   else if (k === 'fit') window.office?.fit();
   else if (k === 'seats') toggleSeats();
   else openSheet(k);
 };
-function renderUnread() { renderTabs(); renderDock(); renderPicker(); renderHud(); renderRoster(); if (cardName) renderCard(); if (isNotifOpen()) renderNotif(); }
+// 對話 while something is unread: the conversations with unread messages pop up over the button; pick one to open it
+let unreadShut = false; // set by the mousedown that closes this list when it lands on 對話 itself
+function unreadMenu(btn) {
+  const list = unreadConvs(), showing = chatOpen() && !sheet, MAX = 12;
+  const total = list.reduce((n, c) => n + state.unread[c.name], 0);
+  openCtx(0, 0, `未讀：${list.length} 個對話，共 ${total} 則`, [
+    ...list.slice(0, MAX).map((c) => ({ icon: chIcon(c), label: c.name, hint: `${state.unread[c.name] > 99 ? '99+' : state.unread[c.name]} 則${c.project ? ` · ${proj(c.project)?.title || c.project}` : ''}`, run: () => loadChannel(c.name) })),
+    list.length > MAX && { icon: '…', label: `還有 ${list.length - MAX} 個`, hint: '在所有對話裡看', run: () => { closeSheet(); setChat(true); openPicker(); pickF = 'unread'; renderPicker(); } },
+    '-',
+    showing ? { icon: '✕', label: '收起對話', run: () => setChat(false) } : { icon: '💬', label: `打開 #${state.channel}`, run: () => { closeSheet(); setChat(true); } },
+    { icon: '✓', label: '全部標為已讀', run: () => markRead(state.channels.map((x) => x.name)) },
+  ]);
+  ctx.dataset.for = 'chat';
+  const b = btn.getBoundingClientRect(), r = ctx.getBoundingClientRect(); // above the button, centred on it
+  ctx.style.left = Math.max(4, Math.min(b.left + b.width / 2 - r.width / 2, innerWidth - r.width - 6)) + 'px';
+  ctx.style.top = Math.max(4, b.top - r.height - 8) + 'px';
+}
+function renderUnread() { renderTabs(); renderDock(); renderPicker(); renderHud(); renderRoster(); if (cardName) renderCard(); if (isNotifOpen()) renderNotif(); if (sheet?.name === 'projects') renderSheet(); }
 
 // ---------- auto-hide (like the Windows taskbar): the team list, the dock and the search slide away; touching that edge brings them back ----------
 const AH = { roster: { key: 'hub.ahRoster', zone: '#edgeL', panel: '#roster', also: '#card' }, dock: { key: 'hub.ahDock', zone: '#edgeB', panel: '#dock' },
@@ -954,13 +980,17 @@ function projCard(p) {
   const open = state.tasks.filter((t) => t.project === p.name && t.status !== 'done').length;
   const n = state.lastNote[p.name];
   const res = chan(p.name + '-成果');
+  // unread here: a count on each conversation's button; the project's other conversations get a button only while unread
+  const ur = unreadConvs().filter((c) => c.project === p.name), un = (name) => (ur.some((c) => c.name === name) ? state.unread[name] : 0);
+  const total = ur.reduce((k, c) => k + state.unread[c.name], 0);
+  const others = ur.filter((c) => c.name !== p.name && c.name !== res?.name);
   return `<div class="ccard${p.archived ? ' arch' : ''}" data-proj="${esc(p.name)}"><h3>${ptag(p.name)}<span class="faint" style="font-size:12px;font-weight:600;white-space:nowrap">#${esc(p.name)}</span><span class="sp"></span><button class="ib" data-editproj="${esc(p.name)}" title="專案設定">⚙</button></h3>
     ${p.folders.length ? `<div class="fold">${p.folders.map(esc).join('<br>')}</div>` : '<div class="faint" style="font-size:12px">尚未設定資料夾</div>'}
     ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ''}
-    <div class="stats"><span><b>${busy.length}</b>人在做</span><span><b>${open}</b>件未完成</span><span><b>${chs.length}</b>個對話</span></div>
+    <div class="stats"><span><b>${busy.length}</b>人在做</span><span><b>${open}</b>件未完成</span><span><b>${chs.length}</b>個對話</span>${total ? `<span class="unr" title="${esc(ur.map((c) => `#${c.name} ${state.unread[c.name]} 則`).join('、'))}"><b>${total > 99 ? '99+' : total}</b>則未讀</span>` : ''}</div>
     ${busy.length ? `<div class="chips">${busy.map((a) => `<span class="chip">${avatarHtml(a.name, 'xs')}${esc(a.name)} · #${esc(a.working.channel)}</span>`).join('')}</div>` : ''}
     ${n ? `<div class="note"><b>最新交接</b>（${esc(n.author)}，${ago(n.created_at)}）\n${esc(n.content.slice(0, 260))}</div>` : n === null ? '<div class="note">還沒有交接筆記</div>' : ''}
-    <div class="acts">${p.archived ? `<button class="btn sm" data-unarch="${esc(p.name)}">📤 取消封存</button>` : `${chan(p.name) ? `<button class="btn sm" data-goch="${esc(p.name)}">💬 工作頻道</button>` : ''}${res ? `<button class="btn sm" data-goch="${esc(res.name)}">🏁 成果</button>` : ''}<button class="btn sm" data-ptasks="${esc(p.name)}">📋 任務</button>`}<button class="btn sm" data-pnotes="${esc(p.name)}">📚 筆記</button></div></div>`;
+    <div class="acts">${p.archived ? `<button class="btn sm" data-unarch="${esc(p.name)}">📤 取消封存</button>` : `${chan(p.name) ? `<button class="btn sm" data-goch="${esc(p.name)}">💬 工作頻道${cntHtml(un(p.name))}</button>` : ''}${res ? `<button class="btn sm" data-goch="${esc(res.name)}">🏁 成果${cntHtml(un(res.name))}</button>` : ''}${others.map((c) => `<button class="btn sm" data-goch="${esc(c.name)}">${chIcon(c)} ${esc(c.name)}${cntHtml(un(c.name))}</button>`).join('')}<button class="btn sm" data-ptasks="${esc(p.name)}">📋 任務</button>`}<button class="btn sm" data-pnotes="${esc(p.name)}">📚 筆記</button></div></div>`;
 }
 function sheetProjects() {
   const s = sheet;
@@ -1643,6 +1673,7 @@ const ctx = $('#ctx');
 const closeCtx = () => ctx.classList.remove('on');
 // items: { icon, label, hint, run, danger, disabled, chk } | '-' (separator) | falsy (skipped)
 function openCtx(x, y, title, items) {
+  ctx.dataset.for = ''; // which button opened it, when one did (see unreadMenu)
   const list = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && a[i - 1] !== '-' && i < a.length - 1));
   ctx.innerHTML = (title ? `<div class="hd">${esc(title)}</div>` : '') + list.map((it, i) => (it === '-' ? '<hr>'
     : `<button type="button" data-i="${i}" class="${it.danger ? 'danger' : ''}${it.chk ? ' chk' : ''}" ${it.disabled ? 'disabled' : ''}><span>${it.icon || ''}</span>${esc(it.label)}${it.hint ? `<small>${esc(it.hint)}</small>` : ''}</button>`)).join('');
@@ -1822,7 +1853,10 @@ document.addEventListener('contextmenu', (e) => {
 
 // ---------- global keys & clicks outside ----------
 addEventListener('mousedown', (e) => {
-  if (!e.target.closest('#ctx')) closeCtx();
+  if (!e.target.closest('#ctx')) {
+    unreadShut = ctx.classList.contains('on') && ctx.dataset.for === 'chat' && !!e.target.closest('[data-dock="chat"]');
+    closeCtx();
+  }
   if (isPickerOpen() && !e.target.closest('#picker, #chsw, #tabplus')) closePicker();
   if (isNotifOpen() && !e.target.closest('#notif, #hbell, #hstats, #ctx')) closeNotif();
 }, true);

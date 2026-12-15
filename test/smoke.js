@@ -2,6 +2,7 @@
 //   HUB_URL=http://127.0.0.1:7499 node test/smoke.js
 // Covers: sessions (claude / claude-2), rename, @base / @role / @all, role-restricted channels,
 // projects (auto-join by folder), handoff notes, tasks, rename setting.
+import './guard.js'; // never against a hub with real data
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

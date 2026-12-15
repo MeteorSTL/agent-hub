@@ -1589,6 +1589,7 @@ async function editProfile(name) {
   const prof = await api('GET', `/api/profiles?name=${enc(name)}`);
   const isAgent = a.kind !== 'human';
   const looks = window.office?.lookOptions?.() || [];
+  const exprs = window.office?.exprOptions?.() || [];
   openForm({
     title: `成員：${name}`,
     fields: [
@@ -1596,10 +1597,12 @@ async function editProfile(name) {
       { key: 'label', label: '標籤', hint: `顯示在名字旁邊；留空 = ${isAgent ? a.base : '人類'}`, value: prof.member?.label || '', placeholder: prof.type?.label || (isAgent ? a.base : '人類') },
       isAgent && { key: 'scope', label: '頭貼和標籤套用到', type: 'select', value: 'member', options: [{ value: 'member', label: `只有 ${name}` }, { value: 'type', label: `所有 ${a.base} 對話（${a.base}、${a.base}-2…的預設）` }] },
       looks.length > 1 && { key: 'look', label: '辦公室小人形象', type: 'select', value: window.office.getLook(name) || '', options: [{ value: '', label: '自動（依成員類型）' }, ...looks] },
+      exprs.length > 1 && { key: 'expr', label: '辦公室 3D 表情差分', type: 'select', value: window.office.getExpr(name) || 'auto', options: exprs },
       a.status && { key: 'status', label: '目前狀態（由 AI 自己回報）', value: a.status, readonly: true },
     ],
     onSubmit: async (v) => {
       if (v.look !== undefined) window.office?.setLook(name, v.look);
+      if (v.expr !== undefined) window.office?.setExpr(name, v.expr);
       const body = { name, scope: v.scope || 'member', label: v.label };
       if (v.avatar.remove) body.avatar = null;
       else if (v.avatar.file) body.avatar = await resizeImage(v.avatar.file);

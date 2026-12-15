@@ -13,9 +13,7 @@ window.office = (() => {
   const OX = PAD + GD * T, OY = PAD + 40 + WALL * T;
   const W = 2 * PAD + (GW + GD) * T, H = OY + (GW + GD) * T / 2 + PAD;
   const P = (x, y, z = 0) => [OX + (x - y) * T, OY + (x + y) * T / 2 - z * T];
-  const depth = (x, y) => Math.round((x + y) * 40) + 10; // z-index: nearer the viewer is higher
-  // a piece goes by its middle; one standing against a wall ("front") by the middle of its front, so a long one (the
-  // bookshelf) isn't put behind a pane of the glass wall at its back
+  const depth = (x, y) => Math.round((x + y) * 40) + 10; // fallback scalar depth (used as tie-breaker in topological depth sort)
   const pieceDepth = (p) => depth(p.x + p.w / 2, p.y + (p.front ? p.d : p.d / 2));
   const DESK_COUNT = 10;
   const SCHED_CH = '排程'; // the schedules' own channel: the schedule board in the lobby opens it
@@ -37,7 +35,7 @@ window.office = (() => {
   ];
   const ENTRANCE = [4, 17.6];
   // Furniture: boxes in tiles (x, y, w, d, h; z = how high it floats, e.g. a monitor on a desk). Each one is its own
-  // element layered by depth, so people walk in front of and behind it. "walk" pieces don't block the way (chairs, stools).
+  // element layered by depth, so people walk in front of and behind it. "walk" pieces don't block the way (the desk chairs).
   // The pieces of one thing (a desk with its partitions, chair and monitor) share a group. With painted furniture
   // (art.json "furniture") a group is one painting cut into a layer per piece, so people still go in between. A group can
   // come in variants (v): the same pieces painted differently, "<group>~<v>" in the scene's furniture (else the plain one).
@@ -49,28 +47,33 @@ window.office = (() => {
     if (inGroup) Object.assign(p, { g: inGroup.g, a: inGroup.a, v: inGroup.v, gi: inGroup.n++ });
     PIECES.push(p); return p;
   };
-  const GLASS = '#b9d6ea';
+  const GLASS = '#c3dff0';
   function glass(x0, y0, x1, y1) { // a straight glass wall, cut into tile-long panes so people layer right against it
     group(null);
     const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) - 1e-6);
     for (let k = 0; k < n; k++) {
       const xa = x0 + (x1 - x0) * k / n, ya = y0 + (y1 - y0) * k / n, xb = x0 + (x1 - x0) * (k + 1) / n, yb = y0 + (y1 - y0) * (k + 1) / n;
-      add(x0 === x1 ? xa - 0.06 : xa, y0 === y1 ? ya - 0.06 : ya, x0 === x1 ? 0.12 : xb - xa, y0 === y1 ? 0.12 : yb - ya, WALL - 0.5, GLASS, { op: 0.42 });
+      add(x0 === x1 ? xa - 0.06 : xa, y0 === y1 ? ya - 0.06 : ya, x0 === x1 ? 0.12 : xb - xa, y0 === y1 ? 0.12 : yb - ya, WALL - 0.5, GLASS, { op: 0.36 });
     }
   }
   // lounge: a counter with the coffee machine, a fridge, a round table with two stools, a sofa, a plant
   group('counter', 0.4, 0.3); add(0.4, 0.3, 5, 1, 1.1, '#c49a6c'); add(1, 0.45, 0.7, 0.6, 0.7, '#55524c', { z: 1.1 });
   group('fridge', 6, 0.3); add(6, 0.3, 1.2, 1, 2.4, '#d8d8d8');
-  group('table', 2.3, 3.6); add(3.2, 3.6, 1.6, 1.6, 0.8, '#d8b88f'); add(2.3, 4.1, 0.6, 0.6, 0.5, '#8a8a8a', { walk: true }); add(5.1, 4.1, 0.6, 0.6, 0.5, '#8a8a8a', { walk: true });
-  group('sofa', 1, 6.4); add(1, 6.4, 4.5, 0.35, 1.2, '#7f9cc0'); add(1, 6.75, 4.5, 1, 0.6, '#8fabce');
+  group('table', 2.3, 3.6); add(3.2, 3.6, 1.6, 1.6, 0.8, '#d8b88f'); add(2.3, 4.1, 0.6, 0.6, 0.5, '#8a8a8a'); add(5.1, 4.1, 0.6, 0.6, 0.5, '#8a8a8a');
+  group('sofa', 1, 6.4); add(1, 6.4, 4.5, 0.35, 1.2, '#7f9cc0'); add(1, 6.75, 4.5, 1, 0.6, '#8fabce', { seat: true });
   group('plant', 7.1, 7.6); add(7.1, 7.6, 0.6, 0.6, 1.3, '#6a9a5a');
   // lobby: the reception counter and a plant (the status screen and the schedule board hang on the wall: see boards)
   group('reception', 2, 13); add(2, 13, 4, 1, 1.1, '#c49a6c');
   group('plant', 7.3, 16.8); add(7.3, 16.8, 0.6, 0.6, 1.3, '#6a9a5a');
+  // A seat (a desk chair, a bed, a place on the sofa): { at: where the person's feet go, z: how high, on: what it is, via: the
+  // points they pass between the free floor and there (from the last one they hop on; none: they just walk up to it), lie: the
+  // axis a sleeper lies along, m3: what differs for a live 3D figure }. The 2D figures have no sitting picture: they stand in
+  // the seat and whatever is in front hides their legs (the desk by being drawn over them; on a sofa what is below the cushion
+  // is cut off: see place), which is how a chibi sits.
   // desks: two columns of five, each with a partition behind and on its left, the chair behind the desk (people face you)
   const DESKS = Array.from({ length: DESK_COUNT }, (_, i) => {
     const x = i % 2 ? 16 : 10.6, y = 1.9 + Math.floor(i / 2) * 3.2;
-    return { i, x, y, seat: [x + 1.5, y + 0.55] };
+    return { i, x, y, seat: { at: [x + 1.5, y + 0.95], z: 0, on: 'desk', m3: { at: [x + 1.52, y + 1.07], z: 0.22, via: [[x + 1.5, y + 0.65]] } } };
   });
   for (const d of DESKS) {
     group('desk', d.x, d.y, d.i); // every desk has its own things on it
@@ -82,29 +85,31 @@ window.office = (() => {
   }
   // rest pods: three beds behind glass (door on the side facing the desks)
   glass(22, 0, 22, 4.8); glass(22, 6.4, 22, 7);
-  const BEDS = [0, 1, 2].map((j) => ({ j, at: [23.4 + j * 1.8, 2.4] }));
-  for (const b of BEDS) { group('bed', b.at[0] - 0.7, 0.4); add(b.at[0] - 0.7, 0.4, 1.4, 3.4, 0.5, '#efe9f7', { rid: 'dorm' }); add(b.at[0] - 0.7, 0.4, 1.4, 0.7, 0.68, '#ffffff', { rid: 'dorm' }); }
+  const BEDS = [0, 1, 2].map((j) => { // up the gap on the bed's left, then onto it, the head on the pillow by the wall
+    const bx = 23.4 + j * 1.8;
+    return { j, bx, at: [bx, 1.95], z: 0.5, on: 'bed', lie: 'y', via: [[bx - 0.9, 4.25], [bx - 0.9, 2.1]], m3: { at: [bx + 0.28, 1.76], z: 0.36, via: [[bx, 4.25]] } };
+  });
+  for (const b of BEDS) { group('bed', b.bx - 0.7, 0.4); add(b.bx - 0.7, 0.4, 1.4, 3.4, 0.5, '#efe9f7', { rid: 'dorm', seat: true }); add(b.bx - 0.7, 0.4, 1.4, 0.7, 0.68, '#ffffff', { rid: 'dorm' }); }
   // the human's office: glass on two sides (door toward the desks), a bookshelf with the handoff notes, a big desk, a sofa
   glass(22, 7, 28, 7); glass(22, 7, 22, 9); glass(22, 10.8, 22, 18);
   group('shelf', 22.5, 7.35); add(22.5, 7.35, 2.6, 0.6, 2.4, '#a6744f', { rid: 'arc', front: true });
   group('boss', 23.6, 9.4); add(25.2, 9.4, 0.9, 0.9, 0.75, '#3a3a3a', { walk: true });
   add(23.6, 10.7, 3.6, 1.8, 1.05, '#8a5a3c', { rid: 'boss' }); add(25, 12.1, 1.1, 0.15, 0.75, '#2f3338', { z: 1.05, rid: 'boss', mon: 'boss' });
-  group('bsofa', 23.2, 13.7); add(23.2, 13.7, 4, 0.3, 1.1, '#c87d5e'); add(23.2, 14, 4, 1, 0.6, '#d68e70'); // facing you, the low table in front
+  group('bsofa', 23.2, 13.7); add(23.2, 13.7, 4, 0.3, 1.1, '#c87d5e'); add(23.2, 14, 4, 1, 0.6, '#d68e70', { seat: true }); // facing you, the low table in front
   group('ctable', 24.2, 15.6); add(24.2, 15.6, 2, 1, 0.45, '#d8b88f');
   group('plant', 27.2, 7.5); add(27.2, 7.5, 0.6, 0.6, 1.3, '#6a9a5a');
   group(null);
-  const BOSS_SEAT = [25.65, 9.85];
+  const BOSS_SEAT = { at: [25.65, 10.42], z: 0, on: 'desk', m3: { at: [25.56, 10.55], z: 0.26, via: [[25.58, 9.9]] } };
   // where idle people go to do something: the spot, what they do there, and what they look at
   const SPOTS = [
     { id: 'coffee', at: [1.35, 1.8], look: [1.35, 0.5], act: 'coffee' },
     { id: 'fridge', at: [6.6, 1.9], look: [6.6, 0.5], act: 'snack' },
-    { id: 'stool1', at: [2.6, 4.4], look: [4, 4.4], act: 'coffee' },
-    { id: 'stool2', at: [5.4, 4.4], look: [4, 4.4], act: 'snack' },
-    { id: 'sofa1', at: [2.2, 7.3], look: [2.2, 9], act: 'read' },
-    { id: 'sofa2', at: [4.3, 7.3], look: [4.3, 9], act: 'read' },
+    { id: 'stool1', at: [2.62, 4.42], z: 0.22, on: 'stool', via: [[2.4, 5.1]], look: [4, 4.4], act: 'coffee', m3: { at: [2.6, 4.4], z: 0, via: null } },
+    { id: 'stool2', at: [5.42, 4.42], z: 0.22, on: 'stool', via: [[5.7, 5]], look: [4, 4.4], act: 'snack', m3: { at: [5.4, 4.4], z: 0, via: null } },
+    ...[2.2, 4.3].map((x, k) => ({ id: 'sofa' + (k + 1), at: [x, 7.25], z: 0.2, on: 'sofa', via: [[x, 8.25]], look: [x, 9], act: 'read', m3: { at: [x, 7.3], z: 0.32 } })),
     { id: 'screen', at: [1.8, 12.6], look: [0, 12.6], act: '' }, // watching the lobby screen
   ];
-  const SOFA_NAP = [[2.2, 7.3], [4.3, 7.3]]; // more sleepers than beds: they nap on the lounge sofa
+  const SOFA_NAP = [2.2, 4.3].map((x, k) => ({ id: 'sofa' + (k + 1), at: [x, 7.25], z: 0.6, on: 'sofa', lie: 'x', via: [[x, 8.25]], m3: { at: [x, 7.3], z: 0.34 } })); // more sleepers than beds: they nap on the lounge sofa (a spot's id: the same place)
   // the lobby's wall: the status screen and the schedule board (live text on the x = 0 wall)
   const BOARDS = [
     { rid: 'lobby', cls: 'oscreen', y0: 14.8, y1: 10.8, z: 2.75, h: 1.7 },
@@ -113,11 +118,15 @@ window.office = (() => {
 
   // ---------- walking: a grid of half tiles; furniture and glass block it ----------
   const CELL = 0.5, GX = GW / CELL, GY = GD / CELL, R = 0.2;
+  const ptBlocked = (cx, cy, pad = R) => cx < 0.22 || cx > GW - 0.22 || cy < 0.22 || cy > GD - 0.22
+    || PIECES.some((p) => !p.walk && p.z < 1 && cx > p.x - pad && cx < p.x + p.w + pad && cy > p.y - pad && cy < p.y + p.d + pad);
   const blocked = new Uint8Array(GX * GY);
   for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
     const cx = (i + 0.5) * CELL, cy = (j + 0.5) * CELL;
-    blocked[j * GX + i] = PIECES.some((p) => !p.walk && p.z < 1 && cx > p.x - R && cx < p.x + p.w + R && cy > p.y - R && cy < p.y + p.d + R) ? 1 : 0;
+    blocked[j * GX + i] = ptBlocked(cx, cy, R) ? 1 : 0;
   }
+  const SEATS = PIECES.filter((p) => p.seat);
+  const surface = (x, y) => SEATS.find((p) => x > p.x && x < p.x + p.w && y > p.y && y < p.y + p.d)?.h || 0; // how high what's underfoot is: a sofa or a bed, else the floor
   const cellOf = (p) => [Math.max(0, Math.min(GX - 1, Math.floor(p[0] / CELL))), Math.max(0, Math.min(GY - 1, Math.floor(p[1] / CELL)))];
   const free = (i, j) => i >= 0 && j >= 0 && i < GX && j < GY && !blocked[j * GX + i];
   const centre = (i, j) => [(i + 0.5) * CELL, (j + 0.5) * CELL];
@@ -133,9 +142,13 @@ window.office = (() => {
     }
     return [i, j];
   }
-  function clearLine(a, b) { // nothing blocks a straight walk from a to b (tile coords)
-    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.2);
-    for (let k = 1; k < n; k++) { const [i, j] = cellOf([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); if (!free(i, j)) return false; }
+  function clearLine(a, b) { // nothing blocks a straight walk from a to b (tile coords, anti corner-grazing)
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.12);
+    for (let k = 1; k < n; k++) {
+      const px = a[0] + (b[0] - a[0]) * k / n, py = a[1] + (b[1] - a[1]) * k / n;
+      const [i, j] = cellOf([px, py]);
+      if (!free(i, j) || ptBlocked(px, py, R * 0.92)) return false;
+    }
     return true;
   }
   function findPath(from, to) { // A* over the grid (8 ways, no cutting corners), then straightened
@@ -167,16 +180,18 @@ window.office = (() => {
     return out.slice(1);
   }
   const ROAM = [[0.3, 0.3, 7.8, 9.6], [0.3, 9.5, 8.4, 17.6], [8, 0.3, 21.6, 17.6]]; // lounge, lobby, the aisles around the desks
+  const crowded = (p) => [...SPOTS.map((s) => s.at), ...[...chars.values()].map((o) => o.path?.at(-1) || [o.x, o.y])] // too near to where someone stands or is going, or to where people come to do something
+    .some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1);
   function randomPoint(near) { // a free spot to stroll to (near: within a few tiles of there)
     for (let n = 0; n < 60; n++) {
       const [x0, y0, x1, y1] = ROAM[Math.floor(Math.random() * ROAM.length)];
       const p = near ? [near[0] + (Math.random() - 0.5) * 8, near[1] + (Math.random() - 0.5) * 8] : [x0 + Math.random() * (x1 - x0), y0 + Math.random() * (y1 - y0)];
       if (!ROAM.some(([a, b, c, d]) => p[0] > a && p[0] < c && p[1] > b && p[1] < d)) continue;
       if (DESKS.some((d) => p[0] > d.x - 0.4 && p[0] < d.x + 3.2 && p[1] > d.y - 0.3 && p[1] < d.y + 2.9)) continue; // not into someone's chair
-      const [i, j] = cellOf(p);
-      if (free(i, j)) return centre(i, j);
+      const [i, j] = cellOf(p), at = centre(i, j);
+      if (free(i, j) && !crowded(at)) return at;
     }
-    return [4, 11];
+    return near ? randomPoint() : [4, 11];
   }
 
   // ---------- art: optional character sprite sheets (public/office-art/art.json "chars", see its README.md) ----------
@@ -204,6 +219,11 @@ window.office = (() => {
       jobs.push(loadImg(url).then((img) => (img ? use(url, img) : console.warn('office art: cannot load', dir + p))));
     };
     for (const [k, c] of Object.entries(m.chars || {})) {
+      if (typeof c?.model === 'string' && c.model) { // a live 3D figure (office3d.js): every action its own, no sheet
+        const anims = Object.fromEntries(ANIMS.map((n) => [n, { r: 0, n: 1, t: 1 }]));
+        art.chars[k] = { key: k, label: typeof c.label === 'string' ? c.label.slice(0, 30) : '', model: new URL(c.model, location.origin + dir).href, dw: 128, dh: 100, anims };
+        continue;
+      }
       const fw = +c?.frame?.[0], fh = +c?.frame?.[1];
       if (!(fw > 0 && fh > 0)) { console.warn('office art: chars.' + k + ' needs "frame": [w, h]'); continue; }
       const anims = {};
@@ -337,7 +357,8 @@ window.office = (() => {
   const deskOf = (name, seats = seatMap()) => { for (const [i, s] of seats) if (s.name === name) return i; return null; };
 
   // ---------- where everyone wants to be ----------
-  // A goal is a spot (seat, bed, ...) with a pose, or { roam: true } for wandering about.
+  // A goal is a seat (a desk, a bed, ...) with a pose, or { roam: true } for wandering about.
+  const seatFor = (art, s) => (art?.model && s.m3 ? { ...s, ...s.m3 } : s); // a live 3D figure sits a little differently
   function goals() {
     const seats = seatMap(), boss = bossName(), out = new Map();
     const list = everyone().filter((a) => kindOf(a) !== 'off').sort((a, b) => (!!a.npc - !!b.npc) || a.name.localeCompare(b.name)); // members take seats first
@@ -348,15 +369,18 @@ window.office = (() => {
     }
     const sleepers = list.filter((a) => kindOf(a) === 'sleep').map((a) => a.name);
     for (const n of [...bedOf.keys()]) if (!sleepers.includes(n)) bedOf.delete(n);
-    const BEDLIKE = [...BEDS.map((b) => ({ id: 'bed' + b.j, at: b.at, z: 0.5 })), ...SOFA_NAP.map((at, k) => ({ id: 'sofa' + k, at, z: 0 }))];
-    for (const n of sleepers) if (!bedOf.has(n)) { const b = BEDLIKE.find((x) => ![...bedOf.values()].includes(x.id)); if (b) bedOf.set(n, b.id); }
+    const BEDLIKE = [...BEDS.map((b) => ({ id: 'bed' + b.j, seat: b })), ...SOFA_NAP.map((s) => ({ id: s.id, seat: s }))];
+    for (const n of sleepers) if (!bedOf.has(n)) {
+      const left = BEDLIKE.filter((x) => ![...bedOf.values()].includes(x.id)), b = left.find((x) => !useBusy.has(x.id)) || left[0];
+      if (b) { bedOf.set(n, b.id); wander(useBusy.get(b.id)); } // whoever is reading there gets up
+    }
     for (const a of list) {
       const k = kindOf(a), human = a.kind === 'human', di = a.npc ? npcDesk.get(a.name) : deskOf(a.name, seats);
       const seat = a.name === boss ? BOSS_SEAT : di != null ? DESKS[di].seat : null;
       if (k === 'sleep') {
         const b = BEDLIKE.find((x) => x.id === bedOf.get(a.name));
-        out.set(a.name, b ? { key: b.id, at: b.at, z: b.z, pose: 'sleep', lift: 30 } : { roam: true });
-      } else if ((k === 'work' || human) && seat) out.set(a.name, { key: 'seat', at: seat, pose: 'work' }); // humans online are at their computer
+        out.set(a.name, b ? { key: b.id, seat: seatFor(charArt(a), b.seat), pose: 'sleep' } : { roam: true });
+      } else if ((k === 'work' || human) && seat) out.set(a.name, { key: 'seat', seat: seatFor(charArt(a), seat), pose: 'work' }); // humans online are at their computer
       else out.set(a.name, { roam: true, desk: di }); // nothing to do (or no desk free): wander
     }
     return out;
@@ -387,9 +411,9 @@ window.office = (() => {
   }
   const texFill = (k, c, id = k) => (SCENE?.floors?.[k] ? `url(#otx-${id})` : c);
   function floorInner() {
-    // the plinth: the office floor stands a step above the ground outside; you see its two front edges
-    let s = texDefs() + poly([[0, GD, GZ], [GW, GD, GZ], [GW, GD, 0], [0, GD, 0]], '#cdc5b5') + poly([[GW, 0, GZ], [GW, GD, GZ], [GW, GD, 0], [GW, 0, 0]], '#b8b0a0');
-    s += poly([[0, 0, 0], [GW, 0, 0], [GW, GD, 0], [0, GD, 0]], texFill('work', '#e6e3dc'));
+    // the plinth: the office floor stands a step above the ground outside; you see its two front edges (warm clay diorama palette)
+    let s = texDefs() + poly([[0, GD, GZ], [GW, GD, GZ], [GW, GD, 0], [0, GD, 0]], '#dfd4c2') + poly([[GW, 0, GZ], [GW, GD, GZ], [GW, GD, 0], [GW, 0, 0]], '#cabca7');
+    s += poly([[0, 0, 0], [GW, 0, 0], [GW, GD, 0], [0, GD, 0]], texFill('work', '#eee8dc'));
     if (!SCENE?.floors?.work) { // plain floor: faint lines every two tiles
       for (let x = 2; x < GW; x += 2) s += `<line x1="${P(x, 0)[0]}" y1="${P(x, 0)[1]}" x2="${P(x, GD)[0]}" y2="${P(x, GD)[1]}" stroke="#000" stroke-opacity=".035"/>`;
       for (let y = 2; y < GD; y += 2) s += `<line x1="${P(0, y)[0]}" y1="${P(0, y)[1]}" x2="${P(GW, y)[0]}" y2="${P(GW, y)[1]}" stroke="#000" stroke-opacity=".035"/>`;
@@ -397,24 +421,24 @@ window.office = (() => {
     for (const z of ZONES) s += poly([[z.x, z.y, 0], [z.x + z.w, z.y, 0], [z.x + z.w, z.y + z.d, 0], [z.x, z.y + z.d, 0]], texFill(z.k, z.c));
     // the two back walls (the front ones are left out so you can see in), their tops, and the windows
     const wallR = [[0, 0, 0], [GW, 0, 0], [GW, 0, WALL], [0, 0, WALL]], wallL = [[0, 0, 0], [0, GD, 0], [0, GD, WALL], [0, 0, WALL]];
-    s += poly(wallR, texFill('wall', '#f5f3ef', 'wall-wallR')) + poly(wallL, texFill('wall', '#e2dfd8', 'wall-wallL'));
-    if (SCENE?.floors?.wall) s += poly(wallL, '#3a2f20', ' fill-opacity=".08"'); // the left wall is a little in shadow
-    s += poly([[0, 0, 0.18], [GW, 0, 0.18], [GW, 0, 0], [0, 0, 0]], '#cfc8bb') + poly([[0, 0, 0.18], [0, GD, 0.18], [0, GD, 0], [0, 0, 0]], '#c4bdaf'); // skirting
-    s += poly([[-0.25, -0.25, WALL], [GW, -0.25, WALL], [GW, 0, WALL], [0, 0, WALL], [0, GD, WALL], [-0.25, GD, WALL]], '#bdb5a6');
-    s += poly([[GW, -0.25, WALL], [GW, 0, WALL], [GW, 0, GZ], [GW, -0.25, GZ]], '#a9a192') + poly([[-0.25, GD, WALL], [0, GD, WALL], [0, GD, GZ], [-0.25, GD, GZ]], '#b3ab9c');
-    s += '<defs><linearGradient id="owin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9d2ee"/><stop offset="1" stop-color="#e2f1fb"/></linearGradient></defs>';
+    s += poly(wallR, texFill('wall', '#faf5ec', 'wall-wallR')) + poly(wallL, texFill('wall', '#ece4d7', 'wall-wallL'));
+    if (SCENE?.floors?.wall) s += poly(wallL, '#5c4b37', ' fill-opacity=".07"'); // the left wall is gently in warm clay shadow
+    s += poly([[0, 0, 0.2], [GW, 0, 0.2], [GW, 0, 0], [0, 0, 0]], '#e2d7c6') + poly([[0, 0, 0.2], [0, GD, 0.2], [0, GD, 0], [0, 0, 0]], '#d6cab8'); // soft clay skirting
+    s += poly([[-0.25, -0.25, WALL], [GW, -0.25, WALL], [GW, 0, WALL], [0, 0, WALL], [0, GD, WALL], [-0.25, GD, WALL]], '#d6cab8');
+    s += poly([[GW, -0.25, WALL], [GW, 0, WALL], [GW, 0, GZ], [GW, -0.25, GZ]], '#c0b29e') + poly([[-0.25, GD, WALL], [0, GD, WALL], [0, GD, GZ], [-0.25, GD, GZ]], '#cabca8');
+    s += '<defs><linearGradient id="owin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8dff5"/><stop offset="1" stop-color="#ebf6fd"/></linearGradient></defs>';
     for (const [a, b] of [[9.5, 15], [15.5, 21]]) s += windowSvg(true, a, b, 1.1, 2.7);
     s += windowSvg(false, 1.5, 5, 1.2, 2.7);
     return s;
   }
   function windowSvg(onX, a, b, z0, z1) { // a window in a back wall (the y = 0 one, else the x = 0 one): frame, sky, a glint, mullions, the sill
     const at = (u, z) => (onX ? [u, 0, z] : [0, u, z]), q = (u0, u1, za, zb) => [at(u0, za), at(u1, za), at(u1, zb), at(u0, zb)];
-    let s = poly(q(a - 0.1, b + 0.1, z0 - 0.1, z1 + 0.1), '#ddd6c9') + poly(q(a, b, z0, z1), 'url(#owin)');
+    let s = poly(q(a - 0.11, b + 0.11, z0 - 0.11, z1 + 0.11), '#e7decb') + poly(q(a, b, z0, z1), 'url(#owin)', ' class="owin-glass"');
     const n = Math.max(1, Math.round((b - a) / 1.8));
-    for (let k = 1; k < n; k++) { const u = a + (b - a) * k / n; s += poly(q(u - 0.05, u + 0.05, z0, z1), '#ddd6c9'); }
+    for (let k = 1; k < n; k++) { const u = a + (b - a) * k / n; s += poly(q(u - 0.055, u + 0.055, z0, z1), '#e7decb'); }
     const g = a + (b - a) / n * 0.3;
-    s += poly([at(g, z1), at(g + 0.45, z1), at(g + 0.05, z0), at(g - 0.4, z0)], '#fff', ' fill-opacity=".3"');
-    return s + poly(q(a - 0.18, b + 0.18, z0 - 0.17, z0 - 0.1), '#f1ece2') + poly(q(a - 0.18, b + 0.18, z0 - 0.1, z0 - 0.07), '#c9c1b3');
+    s += poly([at(g, z1), at(g + 0.45, z1), at(g + 0.05, z0), at(g - 0.4, z0)], '#fff', ' fill-opacity=".34"');
+    return s + poly(q(a - 0.19, b + 0.19, z0 - 0.18, z0 - 0.1), '#f6f0e4') + poly(q(a - 0.19, b + 0.19, z0 - 0.1, z0 - 0.06), '#d6cbb8');
   }
 
   // ---------- around the building: a park ----------
@@ -557,8 +581,9 @@ window.office = (() => {
       return (ground ? `<ellipse class="oglow" cx="${gx}" cy="${gy}" rx="105" ry="52" fill="url(#oglow)"/>` : '') + `<circle class="oglow" cx="${hx}" cy="${hy + 14}" r="58" fill="url(#oglow)"/>`;
     }).join('');
   }
+  const layersOf = (p) => p.g && ((p.v != null && SCENE?.furniture?.[`${p.g}~${p.v}`]) || SCENE?.furniture?.[p.g]); // the painting of the group it belongs to
   function pieceInner(p) { // a piece of furniture: its layer of the group's painting, else a box drawn by the code
-    const art = p.g && ((p.v != null && SCENE?.furniture?.[`${p.g}~${p.v}`]) || SCENE?.furniture?.[p.g]);
+    const art = layersOf(p);
     if (!art) return boxSvg(p);
     const l = art.find((x) => x.gi === p.gi), [ax, ay] = P(p.a[0], p.a[1]);
     return (l ? `<image href="${esc(l.src)}" x="${(ax + l.at[0]).toFixed(2)}" y="${(ay + l.at[1]).toFixed(2)}" width="${l.size[0]}" height="${l.size[1]}" preserveAspectRatio="none"/>` : '')
@@ -575,7 +600,7 @@ window.office = (() => {
       h += `<svg class="op${p.mon != null ? ' mon' : ''}" data-n="${n}"${p.rid ? ` data-rid="${p.rid}"` : ''}${p.mon != null ? ` data-mon="${p.mon}"` : ''} style="z-index:${pieceDepth(p)}${p.op ? `;opacity:${p.op}` : ''}">${pieceInner(p)}${p.mon != null ? `<circle class="led" cx="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[0]}" cy="${P(p.x + p.w / 2, p.y + p.d, p.z + 0.12)[1]}" r="2.6"/>` : ''}</svg>`;
     });
     // nameplates on the partition behind each chair (the desk fronts are hidden by the next row's partitions)
-    for (const d of DESKS) { const [sx, sy] = P(d.x + 0.3, d.y - 0.04, 1.42); h += `<div class="oplate" data-rid="desk:${d.i}" data-plate="${d.i}" style="left:${sx}px;top:${sy}px;width:${2.4 * T}px;height:${0.42 * T}px;z-index:${depth(...d.seat) + 1}"></div>`; } // over the chair's back, under whoever sits there
+    for (const d of DESKS) { const [sx, sy] = P(d.x + 0.3, d.y - 0.04, 1.42); h += `<div class="oplate" data-rid="desk:${d.i}" data-plate="${d.i}" style="left:${sx}px;top:${sy}px;width:${2.4 * T}px;height:${0.42 * T}px;z-index:${depth(d.x + 1.5, d.y + 0.5)}"></div>`; } // on the partition, under whoever sits there
     for (const b of BOARDS) { const [sx, sy] = P(0.22, b.y0, b.z); h += `<div class="${b.cls}" data-rid="${b.rid}" style="left:${sx}px;top:${sy}px;width:${(b.y0 - b.y1) * T}px;height:${b.h * T}px;z-index:${depth(0.2, (b.y0 + b.y1) / 2)}"></div>`; }
     if (S?.front.day) h += painting(S.front.day, S.front.night ? ' front dayonly' : ' front'); // the lamps' tops, over the building
     if (S?.front.night) h += painting(S.front.night, ' front night');
@@ -586,6 +611,88 @@ window.office = (() => {
     const day = S?.day && (S.edge.day || '#9bba6a');
     if (day) { root.style.setProperty('--paint-edge', day); root.style.setProperty('--paint-edge-night', (S.night && S.edge.night) || dimColor(day)); }
     else { root.style.removeProperty('--paint-edge'); root.style.removeProperty('--paint-edge-night'); }
+    orderPieces();
+    sortLayers();
+  }
+
+  // ---------- who is drawn over what ----------
+  // Furniture: boxes. One goes behind another when some axis (x, y or height) has it wholly on the far side. That is worked out
+  // once: ORDER is the pieces in drawing order, each with the later ones that have to stay over it (after).
+  // People: upright cards standing on a point. In front of a box once past its near side (+x or +y), behind it while short of
+  // its far side; round a corner of it (past one, short of the other) whichever stands nearer. sortLayers slots them in, and
+  // moves a piece only when someone has to go between two.
+  let ORDER = [];
+  const meet = (a, b) => a.sx0 < b.sx1 && b.sx0 < a.sx1 && a.sy0 < b.sy1 && b.sy0 < a.sy1; // on screen
+  function drain(after, wait, key) { // an order that respects every "after", taking the smallest key where it has the choice
+    const out = [], todo = new Set(key.keys());
+    while (todo.size) {
+      let best = -1, any = -1;
+      for (const i of todo) {
+        if (any < 0 || key[i] < key[any]) any = i;
+        if (wait[i] <= 0 && (best < 0 || key[i] < key[best])) best = i;
+      }
+      if (best < 0) best = any; // they go round in a ring: break it at the farthest
+      todo.delete(best); out.push(best);
+      for (const j of after[best]) wait[j]--;
+    }
+    return out;
+  }
+  function orderPieces() {
+    const list = [], E = 0.015;
+    const put = (el, x0, x1, y0, y1, z0, z1, o) => list.push({ el, x0, x1, y0, y1, z0, z1, iso: (x0 + x1 + y0 + y1) / 2 + z0 * 0.01,
+      sx0: P(x0, y1)[0], sx1: P(x1, y0)[0], sy0: P(x0, y0, z1)[1], sy1: P(x1, y1, z0)[1], ...o });
+    for (const el of scene.querySelectorAll('.op[data-n]')) {
+      const p = PIECES[+el.dataset.n], l = layersOf(p)?.find((x) => x.gi === p.gi), o = { p };
+      if (l) { const [ax, ay] = P(...p.a); Object.assign(o, { sx0: ax + l.at[0], sx1: ax + l.at[0] + l.size[0], sy0: ay + l.at[1], sy1: ay + l.at[1] + l.size[1] }); } // as far as it is painted
+      put(el, p.x, p.x + p.w, p.y, p.y + p.d, p.z, p.z + p.h, o);
+    }
+    for (const d of DESKS) put(scene.querySelector(`.oplate[data-plate="${d.i}"]`), d.x + 0.3, d.x + 2.7, d.y - 0.045, d.y - 0.02, 1, 1.42);
+    for (const b of BOARDS) put(scene.querySelector('.' + b.cls), 0, 0.08, b.y1, b.y0, b.z - b.h, b.z);
+    const far = (a, b) => a.x1 <= b.x0 + E || a.y1 <= b.y0 + E || a.z1 <= b.z0 + E;
+    const after = list.map(() => []), wait = new Int32Array(list.length), rank = [];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j], ab = far(a, b);
+      if (ab === far(b, a) || !meet(a, b)) continue;
+      const [lo, hi] = ab ? [i, j] : [j, i];
+      after[lo].push(hi); wait[hi]++;
+    }
+    const seq = drain(after, wait, list.map((n) => n.iso));
+    seq.forEach((i, r) => { rank[i] = r; });
+    ORDER = seq.map((i) => ({ ...list[i], after: after[i].map((j) => rank[j]) }));
+  }
+  function overPiece(st, q, b) { // 1: this person is drawn over the piece, -1: under it, 0: either way (they don't meet on screen)
+    if (!meet(q, b)) return 0;
+    if (st.art?.model && st.onSeat === 'desk' && b.p?.rid && b.p.mon == null && st.x > b.x0 && st.x < b.x1 && st.y < b.y0 && b.y0 - st.y < 0.85) return 1; // a 3D figure at its desk: office3d.js cuts it off along the desk's edge itself, its hands on the keyboard
+    if (st.hop && st.z > b.z1 - 0.1 && st.x > b.x0 - 0.3 && st.x < b.x1 + 0.3 && st.y > b.y0 - 0.3 && st.y < b.y1 + 0.3) return 1; // hopping on or off it: already higher than its top
+    const near = st.x >= b.x1 || st.y >= b.y1, far = st.x <= b.x0 || st.y <= b.y0;
+    if (!near || !far) return far ? -1 : 1; // neither: standing in it (a stool, the bed they lie on)
+    const right = st.x >= b.x1, gap = right ? st.x - st.y - b.x1 + b.y0 : b.x0 - b.y1 - st.x + st.y; // how far past the corner's edge on screen, in tiles
+    return gap * T > 30 ? 0 : st.x + st.y >= (right ? b.x1 + b.y0 : b.x0 + b.y1) ? 1 : -1;
+  }
+  function sortLayers() {
+    const M = ORDER.length, who = [...chars.values()];
+    if (!M) return;
+    const after = ORDER.map((n) => n.after), wait = new Int32Array(M + who.length), key = ORDER.map((n, i) => i);
+    for (const n of ORDER) for (const j of n.after) wait[j]++;
+    const add = (lo, hi) => { if (lo < M && after[lo] === ORDER[lo].after) after[lo] = after[lo].slice(); after[lo].push(hi); wait[hi]++; };
+    const body = who.map((st) => {
+      const [sx, sy] = P(st.x, st.y, st.z || 0), w = st.art?.model ? 44 : st.lie ? 48 : 32, h = st.art?.model ? 110 : st.lie ? 64 : 92;
+      return { sx0: sx - w, sx1: sx + w, sy0: sy - h, sy1: sy + (st.lie ? 24 : 4) };
+    });
+    who.forEach((st, k) => {
+      let last = -1; // the last piece in the order they stand in front of
+      after.push([]);
+      for (let j = 0; j < M; j++) { const c = overPiece(st, body[k], ORDER[j]); if (c > 0) { add(j, M + k); last = j; } else if (c < 0) add(M + k, j); }
+      key.push(last + 0.5);
+      for (let o = 0; o < k; o++) if (meet(body[o], body[k])) { const nearer = st.x + st.y >= who[o].x + who[o].y; add(M + (nearer ? o : k), M + (nearer ? k : o)); }
+    });
+    let z = 20, n = 0;
+    for (const i of drain(after, wait, key)) {
+      const o = i < M ? ORDER[i] : who[i - M], v = i < M ? (n = 0, z += 20) : z + Math.min(++n, 19);
+      if (o.z_ === v) continue;
+      o.z_ = v;
+      if (i < M) o.el.style.zIndex = v; else o.el.style.setProperty('--z', v); // a person's picture, shadow and name tag each take their own level from it (office.css)
+    }
   }
   // The whole still picture (surroundings, building, furniture; no people, nameplates or labels) as one svg: the
   // drawing a painter works over. box: the part of the world (px) to draw, [x, y, w, h]; size: the image's pixel width.
@@ -640,18 +747,28 @@ window.office = (() => {
   // ---------- people: one element each, kept between redraws so walking and animations keep going ----------
   // Positions are tiles (x, y, z above the floor); the element sits on the feet (a sprite's frame bottom is its feet,
   // or the mattress when sleeping).
-  const chars = new Map(); // name -> { name, el, tag, x, y, z, pose, act, left, goal, gen, timer, path, arrive, leaving }
+  const chars = new Map(); // name -> { name, el, tag, x, y, z, pose, act, left, onSeat, lie, off, hop, up, goal, gen, timer, path, arrive, leaving }
   let scene = null, layer = null;
-  const SPEED = 2.2; // tiles per second
-  function place(st) {
-    const [sx, sy] = P(st.x, st.y, st.z || 0);
-    st.el.style.left = sx.toFixed(1) + 'px'; st.el.style.top = sy.toFixed(1) + 'px';
-    st.el.style.zIndex = depth(st.x, st.y) + (st.lift || 3);
+  const SPEED = 2.2, HOP = 0.42; // tiles per second; seconds a hop onto or off a seat takes
+  function place(st, deferSort = false) {
+    const z = st.z || 0, [sx, sy] = P(st.x, st.y, z), s = st.el.style, under = surface(st.x, st.y), up = z - under;
+    s.left = sx.toFixed(1) + 'px'; s.top = sy.toFixed(1) + 'px';
+    if (st.up !== up) { st.up = up; s.setProperty('--up', (up * T).toFixed(1) + 'px'); } // above what is underfoot (in a hop); below 0: this deep in the cushion
+    if (st.under !== under) st.under = under;
+    st.el.classList.toggle('sunk', up < -0.01); st.el.classList.toggle('raised', under > 0);
+    if (!deferSort) sortLayers();
+  }
+  const wayOff = (via) => [...via].reverse().map((q, k) => (k ? q : [...q, 0])); // from a seat back to the free floor: a hop down (a point with a height), then the way they came
+  function sit(st, s, pose) { // they are in this seat now
+    [st.x, st.y] = s.at; st.z = s.z || 0; st.onSeat = s.on || null; st.off = s.via ? wayOff(s.via) : null;
+    st.pose = pose || 'idle'; st.lie = pose === 'sleep' && !st.art?.model ? s.lie || null : null;
+    if (s.on === 'desk') st.left = !st.art?.model; // the screen is down-left of the chair
+    if (st.lie) st.left = st.lie === 'y'; // the sheets' sleepers lie with the head on the left: turned round on a bed, where the pillow is on the right
   }
   let hlSet = null; // members the page picks out (a status pill, the team-list row under the mouse); everyone else fades
   function paint(st, a) {
-    const pose = st.path?.length ? 'walk' : st.pose || 'idle';
-    st.el.className = `bchar ${pose}${st.art ? ' bart' : ''}${st.name === me ? ' me' : ''}${st.act ? ` act-${st.act}${!st.art || st.art.anims[st.act] === st.art.anims.idle ? ' prop' : ''}` : ''}${st.left ? ' left' : ''}${hlSet ? (hlSet.has(st.name) ? ' hl' : ' dimmed') : ''}${st.found > Date.now() ? ' found' : ''}`;
+    const pose = st.hop ? 'idle' : st.path?.length ? 'walk' : st.pose || 'idle';
+    st.el.className = `bchar ${pose}${st.art ? ' bart' : ''}${st.art?.model ? ' m3d' : ''}${st.name === me ? ' me' : ''}${st.act ? ` act-${st.act}${!st.art || st.art.anims[st.act] === st.art.anims.idle ? ' prop' : ''}` : ''}${st.left ? ' left' : ''}${st.lie && pose === 'sleep' ? ' lie-' + st.lie : ''}${st.up < -0.01 ? ' sunk' : ''}${st.under > 0 ? ' raised' : ''}${hlSet ? (hlSet.has(st.name) ? ' hl' : ' dimmed') : ''}${st.found > Date.now() ? ' found' : ''}`;
     if (a) st.tag.innerHTML = tagHtml(a, st);
   }
   const SIGNS = { coffee: '☕ 喝咖啡', read: '📖 看書', snack: '🍪 吃點心', chat: '💬 聊天中', chatcoffee: '☕ 一起喝咖啡', chatsnack: '🍪 一起吃點心' };
@@ -666,8 +783,11 @@ window.office = (() => {
   function figHtml(art) { // the figure itself: CSS colour blocks, or the sprite sheet (+ colour layers)
     const zz = '<div class="zz">z</div>';
     if (!art) return `<div class="head"></div><div class="body"></div><div class="legs"></div>${zz}`;
+    if (art.model) return `<canvas class="b3d"></canvas>${zz}`;
     const m = (u, cls) => (u ? `<i class="bl ${cls}" style="-webkit-mask-image:${cu(u)};mask-image:${cu(u)}"></i>` : '');
-    return `<div class="bspr"><div class="bstrip"><i class="bl" style="background-image:${cu(art.src)}"></i>${m(art.tint, 'bt')}${m(art.hair, 'bh')}</div></div>${zz}`;
+    const strip = (i) => `<div class="bspr"><div class="bstrip">${i}</div></div>`;
+    // the soft shadow at the feet, the shadow the body throws (the same picture in black, laid down by the CSS), the figure
+    return `<div class="bgs"></div><div class="bcs">${strip(m(art.src, 'bk'))}</div><div class="bfig">${strip(`<i class="bl" style="background-image:${cu(art.src)}"></i>${m(art.tint, 'bt')}${m(art.hair, 'bh')}`)}</div>${zz}`;
   }
   const SPRITE_VARS = ['--dw', '--dh', '--cols', '--rows', ...ANIMS.flatMap((n) => [`--${n}-r`, `--${n}-n`, `--${n}-t`])];
   function setSpriteVars(el, art) {
@@ -677,35 +797,152 @@ window.office = (() => {
     for (const n of ANIMS) { const a = art.anims[n]; s(`--${n}-r`, a.r); s(`--${n}-n`, a.n); s(`--${n}-t`, a.t + 's'); }
   }
   const nap = (st, ms) => new Promise((res) => { st.timer = setTimeout(res, ms); });
-  function stop(st) { st.gen++; clearTimeout(st.timer); st.path = null; st.arrive = null; freeUse(st); st.act = null; if (st.meet) { st.meet.meet = null; st.meet = null; } }
-  function go(st, to) { // walk there along the grid; resolves on arrival (never, if something else sends them elsewhere first)
+  function stop(st) { st.gen++; clearTimeout(st.timer); st.path = null; st.hop = null; st.arrive = null; freeUse(st); st.act = null; if (st.meet) { st.meet.meet = null; st.meet = null; } }
+  function go(st, to) { // walk to a point, or to a seat and onto it; resolves on arrival (never, if something else sends them elsewhere first)
+    const s = Array.isArray(to) ? { at: to } : to;
+    if (st.use !== s.id) freeUse(st); // only now is the spot they were at free for someone else
     return new Promise((res) => {
-      st.path = findPath([st.x, st.y], to); st.arrive = res; st.z = 0; st.lift = 3; st.act = null;
-      if (!st.path.length) { st.path = null; st.arrive = null; res(); }
+      // off: the points back to the free floor, from the seat they are on or from halfway to one (the gap beside a bed is too narrow
+      // for the grid). Each point on the way off and on says what is left of it from there, for when they are sent elsewhere
+      const off = st.off || [], via = s.via || [], step = (q, left) => Object.assign([...q], { off: left });
+      st.path = [...off.map((q, k) => step(q, off.slice(k + 1))), ...findPath(off.at(-1) || [st.x, st.y], via[0] || s.at), ...via.map((q, k) => step(q, via.slice(0, k + 1).reverse()))];
+      if (via.length) st.path.push([...s.at, s.z || 0]);
+      st.arrive = res; st.hop = null; st.to = s; st.onSeat = null; st.lie = null; st.act = null; st.facing = null;
+      if (!off.length) st.z = 0;
+      if (!st.path.length) { st.path = null; st.arrive = null; sortLayers(); res(); }
       paint(st);
     });
   }
-  function face(st, look) { const dx = (look[0] - st.x) - (look[1] - st.y); if (Math.abs(dx) > 0.05) st.left = dx < 0; } // sprites are drawn facing right
-  let lastT = 0;
-  function tick(now) { // moves everyone who is walking
+  function face(st, look) { const dx = (look[0] - st.x) - (look[1] - st.y); if (Math.abs(dx) > 0.05) st.left = dx < 0; st.facing = [look[0] - st.x, look[1] - st.y]; } // sprites are drawn facing right (3D figures turn to it)
+  // ---------- light on the 2D figures ----------
+  // By day the sun comes from the upper left, as in the painting outside. At night the office is dim and bluish, and whatever
+  // shines nearby lights people from its side: the street lamps and the vending machines out front, the lobby's screen, the
+  // windows, the monitor they work at. It shows in their colours, along their edges, where it makes a flat drawing look rounder
+  // (both in an svg filter of their own: fxHtml), and in the shadow they throw (the CSS).
+  // A light: [the colours' factors r, g, b; what falls on the left edges r, g, b and how strong; on the right ones the same; the
+  // thrown shadow: px right and px down per px of height, and how dark].
+  const DAY = [1, 1, 1, 1, 0.965, 0.87, 0.5, 1, 1, 1, 0, 0.42, 0.2, 0.2];
+  const NIGHT = [0.66, 0.665, 0.73]; // the factors with no light near: about as dim as the room (app.css), a little bluer
+  const LIGHTS = [ // where, colour, how many tiles it reaches, how strong
+    ...LAMPS.map((at) => ({ at, c: [1, 0.8, 0.46], r: 9, i: 1 })),
+    { at: [VENDING[0].x + 1, VENDING[0].y + 0.7], c: [0.78, 0.9, 1], r: 7, i: 0.9 },
+    { at: [0.2, 12.8], c: [0.6, 0.84, 1], r: 5, i: 0.7 }, // the lobby's screen
+    ...[[12.2, 0], [18.2, 0], [0, 3.2]].map((at) => ({ at, c: [0.7, 0.8, 1], r: 4.5, i: 0.3 })), // the windows
+  ];
+  function lightAt(st) {
+    if (document.documentElement.dataset.theme !== 'dark') return DAY;
+    const mul = [...NIGHT], left = [0, 0, 0], right = [0, 0, 0];
+    let best = 0, cast = [0, 0.15, 0];
+    const shine = (c, i, dir) => c.forEach((v, k) => { mul[k] += v * i * 0.45; left[k] += v * i * (1 - dir) / 2; right[k] += v * i * (1 + dir) / 2; }); // dir: from the left of the screen (-1) to the right (1)
+    for (const { at, c, r, i } of LIGHTS) {
+      const dx = at[0] - st.x, dy = at[1] - st.y, d = Math.max(0.1, Math.hypot(dx, dy)), got = d < r ? i * (1 - d / r) ** 1.4 : 0;
+      if (got < 0.02) continue;
+      shine(c, got, (dx - dy) / d / Math.SQRT2);
+      if (got > best) { const down = -(dx + dy) / d * 0.25; best = got; cast = [-(dx - dy) / d * 0.5, Math.abs(down) < 0.12 ? 0.12 : down, Math.min(0.3, got * 0.6)]; } // away from the strongest
+    }
+    if (st.onSeat === 'desk' && st.pose === 'work') shine([0.84, 0.94, 1], 0.5, -0.9); // their monitor, down-left of them
+    const edge = (c) => { const m = Math.max(...c, 0.001); return [...c.map((v) => v / m), Math.min(0.85, m * 1.1)]; };
+    return [...mul.map((v) => Math.min(1.04, v)), ...edge(left), ...edge(right), ...cast];
+  }
+  // The colours times the light, shade along the lower right edges, light along the left and the right ones. An edge is the figure
+  // less itself, softened and moved the other way. (Painting the edges through masks made beforehand looks the same and was many
+  // times slower: each is as big as the sheet.)
+  const fxEdge = (k, dx, dy, alpha = 0) => `<feOffset in="soft" dx="${dx}" dy="${dy}" result="${k}1"/><feComposite in="SourceAlpha" in2="${k}1" operator="out" result="${k}2"/>`
+    + `<feColorMatrix in="${k}2" type="matrix" values="0 0 0 0 .11 0 0 0 0 .07 0 0 0 0 .2 0 0 0 ${alpha} 0" result="${k}"/>`;
+  const fxHtml = (id) => `<filter id="${id}" x="-20%" y="-5%" width="140%" height="125%" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" result="lit"/>`
+    + `<feGaussianBlur in="SourceAlpha" stdDeviation="1.6" result="soft"/>${fxEdge('shade', -3, -3.2, 0.3)}${fxEdge('left', 2, 1.4)}${fxEdge('right', -2, 1)}`
+    + '<feMerge><feMergeNode in="lit"/><feMergeNode in="shade"/><feMergeNode in="left"/><feMergeNode in="right"/></feMerge></filter>';
+  let fxDefs = null, fxN = 0;
+  function shineOn(st, now) { // brings the light on a figure up to date, easing from one into the next
+    if (!st.art || st.art.model || now < st.shone) return;
+    st.shone = now + 110 + Math.random() * 40; // a few times a second will do: every change is a repaint
+    const want = lightAt(st);
+    if (!st.fx) {
+      const id = 'ofx' + ++fxN;
+      fxDefs.insertAdjacentHTML('beforeend', fxHtml(id));
+      const el = fxDefs.lastElementChild, [tint, , left, right] = el.querySelectorAll('feColorMatrix'), merge = el.lastElementChild;
+      st.fx = { el, tint, merge, sides: [[3, left, merge.children[2]], [7, right, merge.children[3]]], at: [...want], put: {} };
+      st.el.style.setProperty('--fx', `url(#${id})`);
+    }
+    const fx = st.fx, v = fx.at;
+    want.forEach((w, i) => { v[i] += (w - v[i]) * 0.55; });
+    const [r, g, b] = v.map((x) => x.toFixed(2)), put = (key, val, set) => { if (fx.put[key] !== val) set(fx.put[key] = val); }; // only what has changed
+    put('tint', `${r} 0 0 0 0 0 ${g} 0 0 0 0 0 ${b} 0 0 0 0 0 1 0`, (m) => fx.tint.setAttribute('values', m));
+    for (const [i, matrix, node] of fx.sides) {
+      const [cr, cg, cb, ca] = v.slice(i, i + 4).map((x) => x.toFixed(2));
+      put(i, `0 0 0 0 ${cr} 0 0 0 0 ${cg} 0 0 0 0 ${cb} 0 0 0 ${ca} 0`, (m) => matrix.setAttribute('values', m));
+      put('on' + i, ca > 0.02, (on) => (on ? fx.merge.append(node) : node.remove())); // nothing from that side: the browser skips working it out
+    }
+    ['--cx', '--cy', '--ca'].forEach((n, i) => put(n, v[11 + i].toFixed(2), (x) => st.el.style.setProperty(n, x)));
+  }
+  const gone = (st) => { st.el.remove(); st.fx?.el.remove(); };
+  let lastT = 0, staged = false; // staged: nobody here but the figures test.stage() put on the floor
+  function tick(now, testing) { // moves everyone who is walking
+    if (staged && !testing) return;
     const dt = Math.min(0.5, (now - (lastT || now)) / 1000); lastT = now;
+    let moved = false;
     for (const st of chars.values()) {
       if (!st.path?.length) continue;
-      let step = SPEED * dt;
-      while (step > 0 && st.path.length) {
-        const [tx, ty] = st.path[0], dx = tx - st.x, dy = ty - st.y, dist = Math.hypot(dx, dy);
-        if (Math.abs(dx - dy) > 0.02 && st.left !== (dx - dy < 0)) { st.left = dx - dy < 0; st.el.classList.toggle('left', st.left); }
-        if (dist <= step) { st.x = tx; st.y = ty; st.path.shift(); step -= dist; } else { st.x += dx / dist * step; st.y += dy / dist * step; step = 0; }
+      moved = true;
+      let t = dt; // seconds left to spend
+      while (t > 1e-6 && st.path.length) {
+        const to = st.path[0], [tx, ty, tz] = to, dx = tx - st.x, dy = ty - st.y, dist = Math.hypot(dx, dy);
+        const there = () => { st.x = tx; st.y = ty; st.path.shift(); if (to.off) st.off = to.off; };
+        if (!st.hop && dist > 1e-3) {
+          st.face = [dx, dy];
+          if (Math.abs(dx - dy) > 0.12 * dist && st.left !== (dx - dy < 0)) { st.left = dx - dy < 0; st.el.classList.toggle('left', st.left); } // straight up or down the screen: keep facing the way they do
+        }
+        if (tz != null) { // a hop: up in an arc over the edge of the seat, and down on the spot
+          if (!st.hop) {
+            const top = Math.max(st.z, tz, surface(st.x, st.y), surface(tx, ty)) + 0.15;
+            st.hop = { x: st.x, y: st.y, z: st.z, u: 0, a: 4 * (top - (st.z + tz) / 2) };
+            if (st.path.length === 1 && st.to?.via) st.off = wayOff(st.to.via); // onto a seat: sent elsewhere halfway, they get down the same way
+            paint(st);
+          }
+          const h = st.hop, use = Math.min(t, (1 - h.u) * HOP);
+          t -= use; h.u = Math.min(1, h.u + use / HOP);
+          st.x = h.x + (tx - h.x) * h.u; st.y = h.y + (ty - h.y) * h.u; st.z = h.z + (tz - h.z) * h.u + h.a * h.u * (1 - h.u);
+          if (h.u > 1 - 1e-6) { there(); st.z = tz; st.hop = null; if (st.path.length) paint(st); }
+        } else if (dist <= SPEED * t) { there(); t -= dist / SPEED; } else { st.x += dx / dist * SPEED * t; st.y += dy / dist * SPEED * t; t = 0; }
       }
-      place(st);
+      place(st, true);
       if (!st.path.length) { st.path = null; const r = st.arrive; st.arrive = null; paint(st); r?.(); }
     }
+    if (moved) sortLayers();
   }
-  const frame = (now) => { tick(now); requestAnimationFrame(frame); };
+  // live 3D figures: office3d.js (three.js) is loaded the first time someone has a 3D look
+  let o3d = null, o3dLoading = false;
+  function draw3d(now) {
+    const list = [];
+    for (const st of chars.values()) {
+      if (!st.art?.model) continue;
+      const cv = st.el.querySelector('canvas.b3d');
+      if (!cv) continue;
+      const walking = !!st.path?.length, anim = walking ? 'walk' : st.act || st.pose || 'idle';
+      const atDesk = !walking && (st.onSeat === 'desk' || (st.pose === 'work' && !st.goal?.roam));
+      const sleepDir = st.onSeat === 'sofa' ? 'sofa' : 'bed';
+      const face = walking && st.face ? st.face : atDesk ? [0, 1] // at a desk: the screen is down-left of the chair
+        : st.facing || (st.left ? [0, 1] : [1, 0]); // what they turned to (the coffee machine, who they chat with), else three-quarter right / left like the sprites
+      const r = cv.getBoundingClientRect();
+      const expr = st.npcId ? (L?.npcs?.find((x) => x.id === st.npcId)?.expr || 'auto') : (L?.exprs?.[st.name] || 'auto');
+      list.push({ canvas: cv, url: st.art.model, anim, face, expr, atDesk, sleepDir, onScreen: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight });
+    }
+    if (!list.length) return;
+    if (o3d) return o3d.frame(list, view.k, now);
+    if (!o3dLoading) { o3dLoading = true; import('/office3d.js').then((m) => { o3d = m; }, (e) => console.warn('office 3d:', e.message)); }
+  }
+  let lastLive = 0;
+  function live(now) { // everything that moves by itself
+    lastLive = now;
+    tick(now);
+    for (const st of chars.values()) shineOn(st, now);
+  }
+  const frame = (now) => { live(now); draw3d(now); requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
-  setInterval(() => { const now = performance.now(); if (now - lastT > 150) tick(now); }, 100); // no animation frames (a hidden pane, some webviews): keep walking anyway
+  setInterval(() => { const now = performance.now(); if (now - lastLive > 150) live(now); }, 100); // no animation frames (a hidden pane, some webviews): keep going anyway
   let firstSync = true;
   function syncChars() {
+    if (staged) return;
     const want = goals(), seen = new Set();
     for (const a of everyone()) {
       const g = want.get(a.name);
@@ -715,7 +952,7 @@ window.office = (() => {
       if (!st) {
         st = { name: a.name, el: document.createElement('div'), gen: 0, look: '', x: 0, y: 0, z: 0, pose: 'idle' };
         st.el.dataset.char = a.name; chars.set(a.name, st); layer.appendChild(st.el); fresh = true;
-        if (firstSync) { const at = g.roam ? randomPoint() : g.at; st.x = at[0]; st.y = at[1]; } else { st.x = ENTRANCE[0]; st.y = ENTRANCE[1]; } // came in the door
+        if (firstSync) { const at = g.roam ? randomPoint() : g.seat.at; st.x = at[0]; st.y = at[1]; } else { st.x = ENTRANCE[0]; st.y = ENTRANCE[1]; } // came in the door
       }
       if (st.leaving) { st.leaving = false; stop(st); st.goal = null; } // came back on the way out
       st.art = charArt(a);
@@ -728,52 +965,53 @@ window.office = (() => {
       }
       const c = color(a.name);
       st.el.style.setProperty('--c', c); st.el.style.setProperty('--h', `color-mix(in srgb, ${c} 65%, #2b2140)`);
-      const key = g.roam ? 'roam' : `${g.key}@${g.at}`;
+      const key = g.roam ? 'roam' : `${g.key}@${g.seat.at}`;
       if (st.goalKey !== key) { // somewhere else to be: drop what they were doing and go
         stop(st); st.goal = g; st.goalKey = key; st.pose = 'idle';
         const gen = st.gen;
         if (g.roam) {
-          if (fresh && firstSync) place(st);
+          if (fresh && firstSync) place(st, true);
           st.timer = setTimeout(() => roam(st, gen), fresh ? 400 + Math.random() * 2500 : 200);
-        } else if (fresh && firstSync) { st.pose = g.pose; st.z = g.z || 0; st.lift = g.lift || 3; place(st); }
+        } else if (fresh && firstSync) { sit(st, g.seat, g.pose); place(st, true); }
         else (async () => {
-          await go(st, g.at); if (st.gen !== gen) return;
-          st.pose = g.pose; st.z = g.z || 0; st.lift = g.lift || 3; st.left = false; place(st); paint(st, a);
+          await go(st, g.seat); if (st.gen !== gen) return;
+          sit(st, g.seat, g.pose); place(st); paint(st, a);
         })();
       }
-      if (fresh && !firstSync) place(st);
+      if (fresh && !firstSync) place(st, true);
       paint(st, a);
     }
     for (const [n, st] of chars) if (!seen.has(n) && !st.leaving) { // gone offline: walk out the door, then disappear
       stop(st); st.leaving = true; st.goalKey = null;
       const gen = st.gen;
-      const gone = () => { if (st.gen === gen && st.leaving) { st.el.remove(); if (chars.get(n) === st) chars.delete(n); } };
-      go(st, ENTRANCE).then(gone);
-      setTimeout(gone, 30000);
+      const left = () => { if (st.gen === gen && st.leaving) { gone(st); if (chars.get(n) === st) chars.delete(n); sortLayers(); } };
+      go(st, ENTRANCE).then(left);
+      setTimeout(left, 30000);
     }
     firstSync = false;
+    sortLayers();
   }
   // ---------- idle: stroll about, use the lounge (coffee, a snack, a book), sit at your desk a while, chat with someone ----------
   const useBusy = new Map(); // spot id -> who is using it (or on the way)
   const freeUse = (st) => { if (st.use && useBusy.get(st.use) === st) useBusy.delete(st.use); st.use = null; };
   async function roam(st, gen) {
     const live = () => chars.get(st.name) === st && st.gen === gen && !st.leaving;
+    const freeSpot = () => { const l = SPOTS.filter((s) => !useBusy.has(s.id) && ![...bedOf.values()].includes(s.id)); return l[Math.floor(Math.random() * l.length)]; }; // nobody there, nor napping on that end of the sofa
     while (live()) {
       const r = Math.random(), desk = st.goal?.desk;
+      let s = null;
       if (r < 0.2 && await meetUp(st, live)) { /* had a chat */ }
-      else if (r < 0.6) {
-        const sp = SPOTS.filter((s) => !useBusy.has(s.id) && !bedOfSpot(s.id));
-        const s = sp[Math.floor(Math.random() * sp.length)];
-        if (s) {
-          useBusy.set(s.id, st); st.use = s.id;
-          await go(st, s.at); if (!live()) return;
-          face(st, s.look); st.act = s.act || null; paint(st, agentAny(st.name));
-          await nap(st, 9000 + Math.random() * 14000); if (!live()) return;
-          st.act = null; freeUse(st); paint(st, agentAny(st.name));
-        }
-      } else if (r < 0.75 && desk != null) { // back to their desk for a moment
-        await go(st, DESKS[desk].seat); if (!live()) return;
-        st.left = false; paint(st, agentAny(st.name));
+      else if (r < 0.6 && (s = freeSpot())) {
+        freeUse(st); useBusy.set(s.id, st); st.use = s.id;
+        const seat = seatFor(st.art, s);
+        await go(st, seat); if (!live()) return;
+        sit(st, seat); face(st, s.look); st.act = s.act || null; place(st); paint(st, agentAny(st.name));
+        await nap(st, 9000 + Math.random() * 14000); if (!live()) return;
+        st.act = null; paint(st, agentAny(st.name));
+      } else if (r >= 0.6 && r < 0.75 && desk != null) { // back to their desk for a moment
+        const seat = seatFor(st.art, DESKS[desk].seat);
+        await go(st, seat); if (!live()) return;
+        sit(st, seat); place(st); paint(st, agentAny(st.name));
         await nap(st, 8000 + Math.random() * 12000); if (!live()) return;
       } else {
         await go(st, randomPoint(Math.random() < 0.6 ? [st.x, st.y] : null)); if (!live()) return;
@@ -781,7 +1019,7 @@ window.office = (() => {
       await nap(st, 2000 + Math.random() * 5000);
     }
   }
-  const bedOfSpot = (id) => (id === 'sofa1' || id === 'sofa2') && [...bedOf.values()].includes(id === 'sofa1' ? 'sofa0' : 'sofa1'); // a sofa someone is napping on
+  const wander = (st) => { if (st) { stop(st); const gen = st.gen; st.timer = setTimeout(() => roam(st, gen), 0); } }; // drop what they were doing, and off they go
   const agentAny = (name) => everyone().find((a) => a.name === name);
   const MEET_LINES = {
     chat: ['嗨～', '最近在忙什麼？', '哈哈哈', '真的假的！', '對呀對呀', '下次一起去吧', '辛苦了～', '原來如此'],
@@ -789,7 +1027,7 @@ window.office = (() => {
     chatsnack: ['這個好好吃', '分你一塊', '再一塊就好', '嘿嘿', '超好吃的', '還有別的口味嗎？'],
   };
   async function meetUp(st, live) { // two idle people walk up to each other, face each other and chat a while
-    const c = [...chars.values()].filter((o) => o !== st && o.goal?.roam && !o.leaving && !o.path && !o.use && !o.meet && !o.act);
+    const c = [...chars.values()].filter((o) => o !== st && o.goal?.roam && !o.leaving && !o.path && !o.meet && !o.act);
     if (!c.length) return false;
     const o = c[Math.floor(Math.random() * c.length)];
     o.gen++; clearTimeout(o.timer); // the partner drops whatever it had planned
@@ -798,7 +1036,7 @@ window.office = (() => {
     let a = null, b = null; // two free cells side by side, between the two of them
     for (let n = 0; n < 40 && !b; n++) {
       const p = randomPoint([(st.x + o.x) / 2, (st.y + o.y) / 2]), [i, j] = cellOf(p);
-      for (const [di, dj] of [[2, -2], [-2, 2], [2, 0], [0, 2]]) if (free(i + di, j + dj) && clearLine(p, centre(i + di, j + dj))) { a = p; b = centre(i + di, j + dj); break; }
+      for (const [di, dj] of [[2, -2], [-2, 2], [2, 0], [0, 2]]) { const q = centre(i + di, j + dj); if (free(i + di, j + dj) && !crowded(q) && clearLine(p, q)) { a = p; b = q; break; } }
     }
     const act = Object.keys(MEET_LINES)[Math.floor(Math.random() * 3)];
     if (b) {
@@ -817,8 +1055,8 @@ window.office = (() => {
     }
     for (const p of [st, o]) { if (p.meet) { p.act = null; p.meet = null; } }
     renderSoon();
-    if (oLive()) o.timer = setTimeout(() => roam(o, og), 1500 + Math.random() * 3000); // the partner goes on wandering
-    return true;
+    if (oLive()) o.timer = setTimeout(() => roam(o, og), b ? 1500 + Math.random() * 3000 : 0); // the partner goes on wandering
+    return !!b || !live(); // no room to meet: something else, then
   }
   const NPC_LINES = { work: ['來工作了', '看起來很忙', '打打字…', '嗯嗯，有在做'], sleep: ['好睏…', '休息一下', '先瞇一下'], idle: ['散步', '逛逛', '去走走'] };
   function npcTick() { // pick each wanderer's next thing when the current one is over
@@ -974,14 +1212,40 @@ window.office = (() => {
     openForm({
       title: `🚶 ${n.name}`, okText: '儲存',
       fields: [{ key: 'info', type: 'html', html: `<div>${doing}</div><div class="st" style="margin-top:4px">閒逛人員：沒有真的在工作，只會用沒人用的工位和床。</div>` },
-        { key: 'name', label: '名字', value: n.name, placeholder: '最多 20 字' }, ...lookField(null, n.look, '預設')],
+        { key: 'name', label: '名字', value: n.name, placeholder: '最多 20 字' }, ...lookField(null, n.look, '預設'), ...exprField(n.expr)],
       onSubmit: async (v) => {
         const nm = String(v.name || '').trim().slice(0, 20);
         if (nm) n.name = nm;
         if (v.look != null) n.look = v.look;
+        if (v.expr != null) { if (v.expr && v.expr !== 'auto') n.expr = v.expr; else delete n.expr; }
         save(); render();
       },
     });
+  }
+  const EXPR_OPTIONS = [
+    { value: 'auto', label: '動作自動（預設）' },
+    { value: 'neutral', label: '自然預設' },
+    { value: 'happy', label: '開心微笑 ^_^' },
+    { value: 'wink', label: '俏皮眨眼 ;)' },
+    { value: 'talk', label: '開心說話 :D' },
+    { value: 'yum', label: '美味嚼嚼' },
+    { value: 'focus', label: '專注工作' },
+    { value: 'surprised', label: '驚喜星星眼 ✨' },
+    { value: 'sleep', label: '香甜熟睡 u_u' },
+    { value: 'blush', label: '害羞臉紅' },
+  ];
+  function exprField(value = 'auto') {
+    return [{ key: 'expr', type: 'select', label: '3D 表情差分', value: value || 'auto', options: EXPR_OPTIONS }];
+  }
+  const exprOptions = () => EXPR_OPTIONS;
+  const getExpr = (name) => L?.exprs?.[name] || 'auto';
+  function setExpr(name, expr) {
+    if (expr == null || !L) return;
+    const val = expr === 'auto' ? '' : expr;
+    if ((L.exprs?.[name] || '') === val) return;
+    L.exprs ||= {};
+    if (val) L.exprs[name] = val; else delete L.exprs[name];
+    save(); render();
   }
   // Which chibi a member looks like in the office: any sheet of the art set (art.json chars), shared by every window.
   function lookField(name, value = L?.looks?.[name], auto = '自動（依成員類型）') {
@@ -1008,6 +1272,8 @@ window.office = (() => {
     scene = document.createElement('div'); layer = document.createElement('div'); // the floor and furniture, the people
     scene.className = 'oscene'; layer.className = 'olayer';
     world.append(scene, layer);
+    world.insertAdjacentHTML('beforeend', '<svg class="ofx" width="0" height="0" aria-hidden="true"><defs></defs></svg>'); // the figures' light
+    fxDefs = world.lastElementChild.firstElementChild;
     buildScene();
     root.addEventListener('pointerdown', onDown);
     root.addEventListener('pointermove', onMove);
@@ -1023,6 +1289,40 @@ window.office = (() => {
     render(); fit();
     addEventListener('resize', relayoutSoon);
   }
+  // For checking how people, furniture, shadows and light look (office.test, e.g. from the console): stage() empties the floor and
+  // puts these figures on it, list: [{ look, seat: 'desk3' | 'bed0' | 'nap0' | 'boss' | a spot's id, or at: [x, y], pose, act,
+  // left, lookAt, label }]; they move only with send(which, a seat or [x, y]) and step(seconds). Reload to get the office back.
+  const seatNamed = (n) => ({ boss: BOSS_SEAT, ...Object.fromEntries([...DESKS.map((d) => ['desk' + d.i, d.seat]), ...BEDS.map((b) => ['bed' + b.j, b]), ...SOFA_NAP.map((s, k) => ['nap' + k, s]), ...SPOTS.map((s) => [s.id, s])]) })[n];
+  const test = {
+    stage(list) {
+      staged = true;
+      for (const st of chars.values()) { stop(st); gone(st); }
+      chars.clear();
+      list.forEach((c, n) => {
+        const art = ART?.chars?.[c.look] || ART?.chars?.default || null, el = document.createElement('div');
+        el.dataset.char = 'stage' + n;
+        el.innerHTML = `<div class="btag">${c.label ? `<b>${esc(c.label)}</b>` : ''}</div>${figHtml(art)}`;
+        setSpriteVars(el, art); layer.appendChild(el);
+        const st = { name: 'stage' + n, el, tag: el.firstChild, art, look: art?.key || '', gen: 0, x: c.at?.[0], y: c.at?.[1], z: 0, pose: c.pose || 'idle', act: c.act, goal: {} };
+        chars.set(st.name, st);
+        if (c.seat) test.settle(st, c.seat, c.pose, c.act);
+        if (c.lookAt) face(st, c.lookAt);
+        if (c.left != null) st.left = c.left;
+        place(st, true); paint(st);
+      });
+      sortLayers();
+    },
+    settle(st, name, pose, act) {
+      const s = seatFor(st.art, seatNamed(name));
+      sit(st, s, pose || (s.lie ? 'sleep' : s.on === 'desk' ? 'work' : 'idle')); st.act = act ?? s.act ?? null;
+      if (s.look) face(st, s.look);
+      place(st); paint(st);
+    },
+    send(n, to) { const st = chars.get('stage' + n); return go(st, Array.isArray(to) ? to : seatFor(st.art, seatNamed(to))).then(() => { if (!Array.isArray(to)) test.settle(st, to); }); },
+    step(s) { for (; s > 1e-9; s -= 0.1) tick(lastT + Math.min(s, 0.1) * 1000, true); },
+    people: () => [...chars.values()],
+    camera(x, y, k) { view.k = Math.max(minK, k); lookAt(x, y, false); },
+  };
   function setEditing(v) {
     editing = !!v; dragFrom = null;
     document.body.classList.toggle('base-edit', editing);
@@ -1071,7 +1371,7 @@ window.office = (() => {
   function locate(name, { zoom = true } = {}) { // bring a member into view and flash them (or their desk when they're out); false if nowhere
     if (!loaded) return false;
     const st = chars.get(name), here = st && !st.leaving;
-    const di = deskOf(name), at = here ? [st.x, st.y] : bossName() === name ? BOSS_SEAT : di != null ? DESKS[di].seat : null;
+    const di = deskOf(name), at = here ? [st.x, st.y] : (bossName() === name ? BOSS_SEAT : DESKS[di]?.seat)?.at;
     if (!at) return false;
     if (zoom || zoomed()) lookAt(at[0], at[1], zoom);
     if (here) { st.found = Date.now() + 2400; paint(st); setTimeout(() => paint(st), 2500); }
@@ -1096,6 +1396,6 @@ window.office = (() => {
     return Object.values(out);
   }
   const parkPond = () => ({ at: [POND.x, POND.y], svg: flat(pondInner()) }); // the pond alone, for the art tools
-  return { init, sceneSvg, groupsInfo, parkThings, parkPond, P, render: renderSoon, relayout: relayoutSoon, onEvent, fit, focus, openRoom, ownerOf, setEditing, reset, reloadArt, useArt, setPainted,
-    highlight, locate, seatOf, lookOptions, getLook, setLook, npcInfo, get editing() { return editing; }, get hasPaint() { return hasPaint; }, get painted() { return !!SCENE; } };
+  return { init, sceneSvg, groupsInfo, parkThings, parkPond, P, findPath, PIECES, DESKS, BEDS, SPOTS, BOSS_SEAT, ENTRANCE, test, render: renderSoon, relayout: relayoutSoon, onEvent, fit, focus, openRoom, ownerOf, setEditing, reset, reloadArt, useArt, setPainted,
+    highlight, locate, seatOf, lookOptions, getLook, setLook, exprOptions, getExpr, setExpr, npcInfo, get editing() { return editing; }, get hasPaint() { return hasPaint; }, get painted() { return !!SCENE; } };
 })();

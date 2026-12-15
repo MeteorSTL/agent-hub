@@ -6,6 +6,7 @@
 <title>Agent Hub</title>
 <script>/* pick day / night before the first paint, so the page never flashes the other colours */
 try { var p = localStorage.getItem('hub.theme') || 'auto'; document.documentElement.dataset.theme = p === 'dark' || (p === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; } catch (e) {}</script>
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }</script>
 <link rel="stylesheet" href="/office.css">
 <link rel="stylesheet" href="/app.css">
 </head>

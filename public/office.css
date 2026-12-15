@@ -21,9 +21,9 @@
 .op.on .led { fill: #5fe08a; }
 #office.editing .op[data-rid^="desk:"] polygon { cursor: grab; }
 
-/* nameplates on the desks' fronts (skewed onto the desk face) */
+/* nameplates on the desks' fronts (soft clay plaque aesthetic) */
 .oplate { position: absolute; transform-origin: 0 0; transform: matrix(1, .5, 0, 1, 0, 0); display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
-  background: #fbf7ee; color: #4a3f35; border-radius: 4px; border-left: 6px solid var(--c, #c9b9a5); font: 700 15px "Segoe UI", "Microsoft JhengHei", sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; box-shadow: 0 1px 0 rgba(0, 0, 0, .15); }
+  background: #fdf9f0; color: #54463b; border-radius: 7px; border-left: 6px solid var(--c, #d4c3ae); font: 700 15px "Segoe UI", "Microsoft JhengHei", sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; box-shadow: 0 2px 4px rgba(68, 52, 38, .14), inset 0 1px 0 rgba(255, 255, 255, .75); }
 .oplate.off { opacity: .5; }
 .oplate.temp { border-left-style: dashed; font-style: italic; }
 .oplate.me { background: #3b3346; color: #fff; }
@@ -35,13 +35,13 @@
 
 /* the lobby wall: status screen and schedule board (skewed onto the x = 0 wall) */
 .oscreen, .oboard { position: absolute; transform-origin: 0 0; transform: matrix(1, -.5, 0, 1, 0, 0); box-sizing: border-box; cursor: pointer; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; overflow: hidden; }
-.oscreen { background: #20252c; color: #d6ecff; border: 6px solid #3a3f47; border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.oscreen { background: #2b2936; color: #e2f1ff; border: 6px solid #534d63; border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; box-shadow: 0 2px 6px rgba(45, 36, 56, .2); }
 .oscreen .sc-s { display: flex; justify-content: space-around; }
 .oscreen .sc-s div { display: flex; flex-direction: column; align-items: center; }
-.oscreen .sc-s b { font-size: 26px; line-height: 1.1; color: #8fd0ff; }
-.oscreen .sc-s span { font-size: 12px; opacity: .75; }
-.oscreen .sc-l { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9fe3b5; }
-.oboard { background: #f7f3e8; color: #4a3f35; border: 5px solid #b08a62; border-radius: 4px; padding: 6px 10px; font-size: 13px; }
+.oscreen .sc-s b { font-size: 26px; line-height: 1.1; color: #9ad8ff; }
+.oscreen .sc-s span { font-size: 12px; opacity: .78; }
+.oscreen .sc-l { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #a7ebc0; }
+.oboard { background: #fdf8ee; color: #54463b; border: 6px solid #c9a176; border-radius: 10px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 5px rgba(72, 54, 36, .16); }
 .oboard .sb-h { font-weight: 800; margin-bottom: 3px; }
 .oboard ol { margin: 0; padding: 0; list-style: none; }
 .oboard li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -49,7 +49,11 @@
 .oboard .none { opacity: .6; }
 .oscreen:hover, .oboard:hover { filter: brightness(1.08); }
 
-/* ---------- people: the element sits on the feet ---------- */
+/* ---------- people: the element sits on the feet ----------
+   office.js slots each person in between the furniture: --z. The element itself has no level of its own, so its parts can
+   lie apart: the shadows on the floor under all the furniture, the figure at --z, the name over everything. (Nothing on a
+   .bchar with a sheet may make it a stacking context: no opacity, transform or filter there, only on its parts.) */
+.bchar:not(.bart) { z-index: var(--z); }
 .bchar { position: absolute; width: 40px; height: 64px; margin-left: -20px; margin-top: -64px; cursor: pointer; }
 .bchar .head { position: absolute; left: 0; right: 0; top: 0; height: 40px; border-radius: 50%; background: #ffe2cf; border: 2px solid #5a4a5f; overflow: hidden; z-index: 2; box-sizing: border-box; }
 .bchar .head::before { content: ''; position: absolute; left: -8%; right: -8%; top: -10%; height: 52%; background: var(--h); border-radius: 50% 50% 30% 30%; }
@@ -65,7 +69,7 @@
 .bchar.sleep .zz { display: block; }
 @keyframes bzz { 0% { opacity: 0; transform: translate(0, 8px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(14px, -18px); } }
 /* name and status over the head */
-.bchar .btag { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap; z-index: 9; pointer-events: none; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; }
+.bchar .btag { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap; z-index: calc(3000 + var(--z, 0)); pointer-events: none; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; }
 .bchar .btag b { display: flex; align-items: center; gap: 5px; background: rgba(255, 255, 255, .93); color: #3b3346; border: 1.5px solid color-mix(in srgb, var(--c) 55%, #fff); border-radius: 999px; padding: 1px 9px 1px 6px; font-weight: 700; font-size: 12px; line-height: 1.45; box-shadow: 0 1px 3px rgba(40, 30, 60, .18); }
 .bchar .btag b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
 .bchar .btag i { font-weight: 500; font-size: 11px; line-height: 1.5; font-style: normal; color: #5d5470; background: rgba(255, 255, 255, .78); border-radius: 999px; padding: 0 8px; box-shadow: 0 1px 2px rgba(40, 30, 60, .12); }
@@ -81,20 +85,23 @@
 .bchar.sleep .btag { bottom: calc(100% - 4px); }
 
 /* characters from a sprite sheet: one row per action, frames left to right, drawn facing right.
-   The strip holds the whole sheet (plus optional colour layers) and slides one frame at a time. */
+   The strip shows the row of what they are doing (plus optional colour layers) and slides one frame at a time. */
 .bchar.bart { width: var(--dw); height: var(--dh); margin-left: calc(var(--dw) / -2); margin-top: calc(var(--dh) * -1); }
-.bchar.bart .bspr { position: absolute; inset: 0; overflow: hidden; --r: var(--idle-r); --n: var(--idle-n); --t: var(--idle-t); }
-.bchar.bart.walk .bspr { --r: var(--walk-r); --n: var(--walk-n); --t: var(--walk-t); }
-.bchar.bart.work .bspr { --r: var(--work-r); --n: var(--work-n); --t: var(--work-t); }
-.bchar.bart.sleep .bspr { --r: var(--sleep-r); --n: var(--sleep-n); --t: var(--sleep-t); }
-.bchar.bart.act-coffee .bspr { --r: var(--coffee-r); --n: var(--coffee-n); --t: var(--coffee-t); }
-.bchar.bart.act-read .bspr { --r: var(--read-r); --n: var(--read-n); --t: var(--read-t); }
-.bchar.bart.act-snack .bspr { --r: var(--snack-r); --n: var(--snack-n); --t: var(--snack-t); }
-.bchar.bart.act-chat .bspr { --r: var(--chat-r); --n: var(--chat-n); --t: var(--chat-t); }
-.bchar.bart.act-chatcoffee .bspr { --r: var(--chatcoffee-r); --n: var(--chatcoffee-n); --t: var(--chatcoffee-t); }
-.bchar.bart.act-chatsnack .bspr { --r: var(--chatsnack-r); --n: var(--chatsnack-n); --t: var(--chatsnack-t); }
+/* a live 3D figure (office3d.js draws it): the canvas reaches 128 px above the feet and 12 px below */
+.bchar.m3d .b3d { position: absolute; left: 0; width: 128px; height: 140px; top: calc(100% - 128px); pointer-events: none; z-index: var(--z); }
+.bchar.m3d.sleep .btag { bottom: calc(100% - 30px); }
+.bchar.bart { --r: var(--idle-r); --n: var(--idle-n); --t: var(--idle-t); }
+.bchar.bart.walk { --r: var(--walk-r); --n: var(--walk-n); --t: var(--walk-t); }
+.bchar.bart.work { --r: var(--work-r); --n: var(--work-n); --t: var(--work-t); }
+.bchar.bart.sleep { --r: var(--sleep-r); --n: var(--sleep-n); --t: var(--sleep-t); }
+.bchar.bart.act-coffee { --r: var(--coffee-r); --n: var(--coffee-n); --t: var(--coffee-t); }
+.bchar.bart.act-read { --r: var(--read-r); --n: var(--read-n); --t: var(--read-t); }
+.bchar.bart.act-snack { --r: var(--snack-r); --n: var(--snack-n); --t: var(--snack-t); }
+.bchar.bart.act-chat { --r: var(--chat-r); --n: var(--chat-n); --t: var(--chat-t); }
+.bchar.bart.act-chatcoffee { --r: var(--chatcoffee-r); --n: var(--chatcoffee-n); --t: var(--chatcoffee-t); }
+.bchar.bart.act-chatsnack { --r: var(--chatsnack-r); --n: var(--chatsnack-n); --t: var(--chatsnack-t); }
 /* a sheet without that action's row (or no sheet): the thing in hand */
-.bchar.prop::after { position: absolute; right: 18%; bottom: 40%; font-size: 15px; line-height: 1; z-index: 3; pointer-events: none; animation: bsip 2.6s ease-in-out infinite; }
+.bchar.prop::after { position: absolute; right: 18%; bottom: 40%; font-size: 15px; line-height: 1; z-index: var(--z); pointer-events: none; animation: bsip 2.6s ease-in-out infinite; }
 .bchar.prop.left::after { right: auto; left: 18%; }
 .bchar.prop.act-coffee::after { content: "☕"; }
 .bchar.prop.act-read::after { content: "📖"; }
@@ -103,20 +110,47 @@
 .bchar.prop.act-chatcoffee::after { content: "☕"; }
 .bchar.prop.act-chatsnack::after { content: "🍪"; }
 @keyframes bsip { 0%, 70%, 100% { transform: translateY(0); } 80%, 90% { transform: translateY(-6px); } }
-.bchar.left .bspr, .bchar.left:not(.bart) .head::after { transform: scaleX(-1); }
-.bchar .bstrip { position: absolute; left: 0; top: calc(var(--r) * var(--dh) * -1); width: calc(var(--cols) * var(--dw)); height: calc(var(--rows) * var(--dh)); isolation: isolate; animation: bstrip var(--t) steps(var(--n)) infinite; }
+.bchar.left:not(.bart) .head::after { transform: scaleX(-1); }
+/* the figure: one frame of the strip shows. It turns round like a paper doll (--ry), and lies along the bed or the sofa (--rz).
+   (No perspective() here: the office has none, and with it the browser draws the turning figure blurred when zoomed in.) */
+.bchar .bfig { position: absolute; inset: 0; z-index: var(--z); filter: var(--fx, none); } /* --fx: the light where they stand (office.js) */
+.ofx { position: absolute; }
+.bchar .bspr { position: absolute; inset: 0; overflow: hidden; transform: rotate(var(--rz, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .22s cubic-bezier(.45, .05, .55, .95); }
+.bchar.left { --ry: 180deg; }
+.bchar.lie-x { --rz: 26.57deg; }
+.bchar.lie-y { --rz: -26.57deg; }
+/* sunk into a sofa (--up is below 0 by as much): what is under the cushion doesn't show, the edge round like a body's (the
+   lower end of an ellipse that has room for everything above) */
+.bchar.sunk .bfig { clip-path: ellipse(62% 104% at 50% calc(-4% + var(--up) + 4px)); }
+/* its shadows: soft at the feet, and the body's own, thrown the way the trees' shadows fall in the painting outside.
+   On the floor they lie under every piece of furniture; on a sofa or a bed (.raised) right under the figure */
+.bchar .bgs, .bchar .bcs { position: absolute; z-index: 3; pointer-events: none; }
+.bchar.raised .bgs { z-index: var(--z); }
+.bchar.lie-x .bgs, .bchar.lie-y .bgs { width: 104px; height: 34px; margin-left: -72px; bottom: -11px; transform: rotate(var(--rz)); } /* along the body: turned round its middle, its underside lies 20 px to the side */
+.bchar.lie-y .bgs { margin-left: -32px; }
+.bchar .bgs { left: 50%; width: 58px; height: 29px; margin-left: -29px; bottom: calc(-14.5px - var(--up, 0px)); background: radial-gradient(closest-side, rgba(38, 26, 46, .46), rgba(38, 26, 46, .22) 52%, rgba(38, 26, 46, 0)); }
+.bchar .bcs { inset: 0; transform-origin: 50% 100%; transform: translateY(var(--up, 0px)) matrix(1, 0, calc(var(--cx, 0) * -1), calc(var(--cy, .2) * -1), 0, 0); opacity: var(--ca, 0); filter: blur(1.2px); }
+.bchar .bl.bk { background-color: #2a1d33; }
+.bchar.raised .bcs { display: none; }
+.bchar .bstrip { position: absolute; left: 0; top: 0; width: calc(var(--cols) * var(--dw)); height: 100%; isolation: isolate; animation: bstrip var(--t) steps(var(--n)) infinite; }
 @keyframes bstrip { to { transform: translateX(calc(var(--n) * var(--dw) * -1)); } }
-.bchar .bl { position: absolute; inset: 0; background-position: center; background-size: 100% 100%; background-repeat: no-repeat; }
+.bchar .bl { position: absolute; inset: 0; --at: 0 calc(var(--r) * var(--dh) * -1); --size: 100% calc(var(--rows) * 100%);
+  background: no-repeat var(--at) / var(--size); -webkit-mask: no-repeat var(--at) / var(--size); mask: no-repeat var(--at) / var(--size); }
 /* colour layers: white in the mask = painted in the member's colour, multiplied over the (light grey) drawing */
-.bchar .bl.bt, .bchar .bl.bh { -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; mix-blend-mode: multiply; }
+.bchar .bl.bt, .bchar .bl.bh { mix-blend-mode: multiply; }
 .bchar .bl.bt { background-color: var(--c); }
 .bchar .bl.bh { background-color: var(--h); }
-.bchar.bart .zz { left: auto; right: -6px; top: 30%; }
+.bchar.bart .zz { left: auto; right: -6px; top: 30%; z-index: var(--z); }
+.bchar.bart.lie-x .btag, .bchar.bart.lie-y .btag { bottom: calc(100% - 34px); left: calc(50% - 26px); } /* over the head */
+.bchar.bart.lie-y .btag { left: calc(50% + 26px); }
+.bchar.bart.lie-x .zz { right: 20px; }
 
 /* the page picks people out (a status pill, the team list): the rest fade; a ring when you look for someone */
-.bchar.dimmed { opacity: .28; }
+.bchar.dimmed > * { opacity: .28; }
+.bchar.dimmed > .bcs { opacity: .06; }
+.bchar.dimmed > .zz { display: none; }
 .bchar.hl .btag b { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 50%, transparent), 0 2px 8px rgba(40, 30, 60, .3); }
-.bchar.found::before { content: ""; position: absolute; left: 50%; bottom: -8px; width: 70px; height: 35px; margin-left: -35px; border-radius: 50%; border: 3px solid var(--c); box-sizing: border-box; pointer-events: none; animation: bfound 1.1s ease-out 2; }
+.bchar.found::before { content: ""; position: absolute; left: 50%; bottom: -8px; width: 70px; height: 35px; margin-left: -35px; border-radius: 50%; border: 3px solid var(--c); box-sizing: border-box; pointer-events: none; z-index: var(--z); animation: bfound 1.1s ease-out 2; }
 @keyframes bfound { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
 .oplate.found { animation: pfound .55s ease-in-out 4; }
 @keyframes pfound { 50% { background: #ffe58a; color: #3b3346; } }
@@ -141,3 +175,6 @@
 .opaint.dayonly { transition: opacity .6s; }
 :root[data-theme="dark"] .opaint.dayonly { opacity: 0; }
 .op .hit polygon { fill-opacity: 0; } /* painted furniture: the box is only there to be clicked */
+/* cozy night harmonization for clay nameplates and back-wall windows */
+:root[data-theme="dark"] .oplate { filter: brightness(.78) saturate(.92); }
+:root[data-theme="dark"] .ofloor .owin-glass { fill: #253655; }

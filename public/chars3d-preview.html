@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Agent Hub Office — 3D 公仔動作與表情差分檢視</title>
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }</script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 18px; background: #ede6da; color: #2b241d; font: 13px/1.4 system-ui, "Microsoft JhengHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; }
+  #status { font-size: 12px; color: #5a4e42; background: #fff; padding: 4px 10px; border-radius: 999px; border: 1px solid #d5cab8; }
+  .bar { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  button { border: 1px solid #c5b8a4; background: #fff; color: #2b241d; border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+  button:hover { background: #f8f4ed; }
+  button.active { background: #5a4332; color: #fff; border-color: #5a4332; }
+  .tabs { display: inline-flex; gap: 4px; background: #e3d9c8; padding: 3px; border-radius: 8px; }
+  .tabs button { border: none; background: transparent; padding: 4px 12px; border-radius: 6px; font-weight: 600; }
+  .tabs button.active { background: #fff; color: #2b241d; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  table { border-collapse: collapse; background: #f8f4ec; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 12px rgba(45,35,25,.08); }
+  th, td { border: 1px solid #e1d7c6; padding: 4px; text-align: center; vertical-align: middle; }
+  th { background: #e6dccb; font-weight: 600; font-size: 12px; padding: 6px 4px; }
+  td.label { text-align: left; padding: 6px 10px; font-weight: 600; white-space: nowrap; background: #efe7da; }
+  canvas.body { display: block; width: 96px; height: 106px; margin: 0 auto; }
+  canvas.face { display: block; width: 104px; height: 104px; margin: 0 auto; }
+  .hidden { display: none !important; }
+  body.night { background: #1e242c; color: #ece6dc; }
+  body.night table { background: #29313b; }
+  body.night th, body.night td { border-color: #3a4452; }
+  body.night th { background: #232a33; }
+  body.night td.label { background: #242b35; }
+  body.night .tabs { background: #2b3440; }
+  body.night .tabs button { color: #cfd6df; }
+  body.night .tabs button.active { background: #3b4756; color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent Hub Office — 7 隻 3D 公仔：多關節 IK 動作 ＆ 9 種表情差分預覽</h1>
+  <div class="tabs">
+    <button id="tabActions" class="active">動作總覽（7 × 10）</button>
+    <button id="tabExprs">表情差分特寫（7 × 9）</button>
+  </div>
+  <span id="status">載入模型中…</span>
+  <button id="toggleAnim">暫停 / 播放</button>
+  <button id="toggleNight">切換日夜底色</button>
+</header>
+<div class="bar" id="exprBar">
+  <span style="font-size:12px;font-weight:600;margin-right:4px">動作表表情覆蓋：</span>
+</div>
+<table id="gridActions"></table>
+<table id="gridExprs" class="hidden"></table>
+
+<script type="module">
+import { frame, EXPRESSIONS } from '/office3d.js';
+
+const CHARS = [
+  { key: 'fig-sol',           label: '01 Sol (GPT)',              url: '/office-art/chars3d/fig-sol.glb' },
+  { key: 'fig-astra',         label: '02 Astra (白龍娘)',          url: '/office-art/chars3d/fig-astra.glb' },
+  { key: 'fig-claude',        label: '03 Claude Opus (學者長裙)',  url: '/office-art/chars3d/fig-claude.glb' },
+  { key: 'fig-gemini',        label: '04 Gemini (星辰貓)',         url: '/office-art/chars3d/fig-gemini.glb' },
+  { key: 'fig-sonnet',        label: '05 Claude Sonnet (編辮吊帶)', url: '/office-art/chars3d/fig-sonnet.glb' },
+  { key: 'fig-astra-mini',    label: '06 Astra Mini (衛衣斜背包)', url: '/office-art/chars3d/fig-astra-mini.glb' },
+  { key: 'fig-astra-atelier', label: '07 Astra Atelier (畫家圍裙)', url: '/office-art/chars3d/fig-astra-atelier.glb' },
+];
+const ANIMS = ['idle', 'walk', 'work', 'sleep', 'coffee', 'read', 'snack', 'chat', 'chatcoffee', 'chatsnack'];
+const EXPR_PRESETS = EXPRESSIONS.filter((e) => e.key !== 'auto');
+
+const qs = new URLSearchParams(location.search);
+let playing = qs.get('freeze') !== '1';
+let activeTab = qs.get('view') === 'expr' ? 'expr' : 'actions';
+let overrideExpr = qs.get('expr') || 'auto';
+
+const statusEl = document.getElementById('status');
+const gridActions = document.getElementById('gridActions');
+const gridExprs = document.getElementById('gridExprs');
+const exprBar = document.getElementById('exprBar');
+const tabActionsBtn = document.getElementById('tabActions');
+const tabExprsBtn = document.getElementById('tabExprs');
+
+// Build Expression Override Buttons for Actions Tab
+const exprBtns = [];
+for (const e of EXPRESSIONS) {
+  const b = document.createElement('button');
+  b.textContent = e.label;
+  b.dataset.expr = e.key;
+  if (e.key === overrideExpr) b.classList.add('active');
+  b.onclick = () => {
+    overrideExpr = e.key;
+    for (const x of exprBtns) x.classList.toggle('active', x.dataset.expr === overrideExpr);
+    settled = false;
+  };
+  exprBar.appendChild(b);
+  exprBtns.push(b);
+}
+
+// Build Tab 1: 7 x 10 Actions Table
+const actionItems = [];
+{
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  hr.innerHTML = '<th>角色 \\ 動作</th>' + ANIMS.map((a) => `<th>${a}</th>`).join('');
+  thead.appendChild(hr);
+  gridActions.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  for (const c of CHARS) {
+    const tr = document.createElement('tr');
+    const tdL = document.createElement('td');
+    tdL.className = 'label';
+    tdL.textContent = c.label;
+    tr.appendChild(tdL);
+    for (const a of ANIMS) {
+      const td = document.createElement('td');
+      const cv = document.createElement('canvas');
+      cv.className = 'body';
+      td.appendChild(cv);
+      tr.appendChild(td);
+      const face = a === 'walk' ? [1, 0.1] : a === 'work' ? [0.4, 1] : [1, 0.75];
+      actionItems.push({ canvas: cv, url: c.url, anim: a, face, onScreen: true });
+    }
+    tbody.appendChild(tr);
+  }
+  gridActions.appendChild(tbody);
+}
+
+// Build Tab 2: 7 x 9 Facial Expressions Portrait Table
+const exprItems = [];
+{
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  hr.innerHTML = '<th>角色 \\ 表情差分</th>' + EXPR_PRESETS.map((e) => `<th>${e.label}</th>`).join('');
+  thead.appendChild(hr);
+  gridExprs.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  for (const c of CHARS) {
+    const tr = document.createElement('tr');
+    const tdL = document.createElement('td');
+    tdL.className = 'label';
+    tdL.textContent = c.label;
+    tr.appendChild(tdL);
+    for (const e of EXPR_PRESETS) {
+      const td = document.createElement('td');
+      const cv = document.createElement('canvas');
+      cv.className = 'face';
+      td.appendChild(cv);
+      tr.appendChild(td);
+      exprItems.push({ canvas: cv, url: c.url, anim: 'idle', face: [0, 1], expr: e.key, cameraMode: 'face', onScreen: true });
+    }
+    tbody.appendChild(tr);
+  }
+  gridExprs.appendChild(tbody);
+}
+
+let simTime = 1000;
+let settled = false;
+
+function setTab(tab) {
+  activeTab = tab;
+  const isAct = tab === 'actions';
+  tabActionsBtn.classList.toggle('active', isAct);
+  tabExprsBtn.classList.toggle('active', !isAct);
+  gridActions.classList.toggle('hidden', !isAct);
+  exprBar.classList.toggle('hidden', !isAct);
+  gridExprs.classList.toggle('hidden', isAct);
+  simTime = 1000;
+  settled = false;
+}
+tabActionsBtn.onclick = () => setTab('actions');
+tabExprsBtn.onclick = () => setTab('expr');
+setTab(activeTab);
+
+document.getElementById('toggleAnim').onclick = () => { playing = !playing; settled = false; };
+document.getElementById('toggleNight').onclick = () => { document.body.classList.toggle('night'); };
+
+function countDrawn(list) {
+  let n = 0;
+  for (const it of list) if (it.canvas.width > 0 && it.canvas.height > 0) n++;
+  return n;
+}
+
+function loop(now) {
+  const list = activeTab === 'actions'
+    ? actionItems.map((it) => ({ ...it, expr: overrideExpr }))
+    : exprItems;
+
+  if (playing) {
+    frame(list, 1.5, now);
+    const drawn = countDrawn(list);
+    statusEl.textContent = drawn === list.length
+      ? `即時播放中 (${drawn}/${list.length} canvases OK)`
+      : `載入中… (${drawn}/${list.length})`;
+  } else if (!settled) {
+    frame(list, 1.5, simTime);
+    const drawn = countDrawn(list);
+    if (drawn === list.length) {
+      simTime += 50;
+      const targetSim = activeTab === 'actions' ? 2500 : 1400;
+      if (simTime >= targetSim) {
+        settled = true;
+        statusEl.textContent = activeTab === 'actions'
+          ? `全部 ${CHARS.length} 隻角色 × ${ANIMS.length} 動作渲染完成 (${drawn}/${list.length} canvases OK)`
+          : `全部 ${CHARS.length} 隻角色 × ${EXPR_PRESETS.length} 表情差分渲染完成 (${drawn}/${list.length} canvases OK)`;
+      } else {
+        statusEl.textContent = `模型已載入 (${drawn}/${list.length})，定位中…`;
+      }
+    } else {
+      statusEl.textContent = `載入中… (${drawn}/${list.length} canvases)`;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

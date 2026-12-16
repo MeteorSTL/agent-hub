@@ -348,8 +348,36 @@ await sleep(3000);
 const homeMsgs = (await rest('GET', `/api/messages?channel=${encodeURIComponent('排程')}`)).slice(before);
 assert.ok(homeMsgs.some((m) => m.author === 'codex' && m.reply_to === homeRun.message.id), 'runs in #排程 itself: the answer is right there');
 assert.ok(!homeMsgs.some((m) => /已發給|📬/.test(m.content)), 'and no extra log lines');
-for (const s of await rest('GET', '/api/schedules')) await rest('POST', '/api/schedules/delete', { id: s.id });
+const ids = (await rest('GET', '/api/schedules')).map((s) => s.id);
+assert.equal((await rest('POST', '/api/schedules/delete', { id: ids[0] })).deleted, 1, 'delete one');
+assert.deepEqual(await rest('POST', '/api/schedules/delete', { ids: [...ids, 99999] }), { ok: true, deleted: ids.length - 1 }, 'delete several at once; ones already gone are skipped');
 assert.equal((await rest('GET', '/api/schedules')).length, 0);
+assert.equal((await rest('POST', '/api/schedules/delete', {})).deleted, 0, 'nothing picked: nothing deleted');
+
+step('一次性排程執行後自動刪除：預設不刪；打開後只刪到時間執行完的，提前執行、週期性、沒發出去的都留著');
+{
+  const reminder = (name, extra) => rest('POST', '/api/schedules', { name, channel: 'sched', notify: 'boss', prompt: 'x', by: 'boss', ...extra });
+  const left = async () => (await rest('GET', '/api/schedules')).map((s) => s.name);
+  const past = () => ({ kind: 'once', at: Date.now() - 1000 }), later = { kind: 'once', at: Date.now() + 3600_000 };
+  assert.notEqual((await rest('GET', '/api/settings')).schedule_autodelete, true, 'off by default');
+  await reminder('留著', past()); await sleep(1500);
+  assert.deepEqual(await left(), ['留著'], 'off: it stays in the list');
+  assert.equal((await rest('POST', '/api/settings', { schedule_autodelete: true })).schedule_autodelete, true);
+  await reminder('用完就刪', past());
+  const early = await reminder('提前執行', later);
+  await rest('POST', '/api/schedules/run', { id: early.id });
+  await rest('POST', '/api/schedules/run', { id: (await reminder('週期', { kind: 'interval', every: 60 })).id });
+  await rest('POST', '/api/channels', { name: 'schedgone', author: 'boss' });
+  const stuck = await reminder('沒發出去', { ...later, channel: 'schedgone' });
+  await rest('POST', '/api/channels/archive', { name: 'schedgone', archived: true });
+  await sleep(1500);
+  assert.deepEqual(await left(), ['留著', '提前執行', '週期', '沒發出去'], 'on: only the one that just ran on time is gone, not the ones that ran before');
+  assert.ok((await rest('GET', '/api/messages?channel=sched')).some((m) => m.content.startsWith('@boss ⏰ 提醒「用完就刪」')), 'what it posted is still there');
+  assert.equal((await rest('GET', '/api/schedules')).find((s) => s.id === stuck.id).enabled, false, 'its channel is archived: switched off, kept');
+  await rest('POST', '/api/settings', { schedule_autodelete: false });
+  await rest('POST', '/api/schedules/delete', { ids: (await rest('GET', '/api/schedules')).map((s) => s.id) });
+  assert.deepEqual(await left(), []);
+}
 
 step('網頁監看：Hub 自己讀網頁，第一次記下、沒變不吵、有變才發（附變化）、只看關鍵字、讀不到會說');
 const http = await import('node:http');

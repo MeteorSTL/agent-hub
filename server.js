@@ -936,7 +936,7 @@ const routes = {
   // --- schedules (lib/scheduler.js) ---
   'GET /api/schedules': () => scheduler.list(),
   'POST /api/schedules': async (req) => { const b = await readBody(req); return scheduler.save(b, b.by); },
-  'POST /api/schedules/delete': async (req) => scheduler.remove((await readBody(req)).id),
+  'POST /api/schedules/delete': async (req) => { const b = await readBody(req); return scheduler.remove(b.ids ?? b.id); },
   'POST /api/schedules/run': async (req) => scheduler.run((await readBody(req)).id),
   'GET /api/base-layout': () => getBaseLayout() || {},
   'POST /api/base-layout': async (req) => {
@@ -948,7 +948,7 @@ const routes = {
   'GET /api/settings': () => getSettings(),
   'POST /api/settings': async (req) => {
     const b = await readBody(req);
-    for (const [k, v] of Object.entries(b)) if (['allow_rename'].includes(k)) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
+    for (const [k, v] of Object.entries(b)) if (['allow_rename', 'schedule_autodelete'].includes(k)) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
     broadcast('settings', getSettings());
     return getSettings();
   },
@@ -1008,7 +1008,7 @@ dispatcher = createDispatcher({
   getAgent, getChannel, canView, rolesOf, projectInfo, postMessage, systemPost, broadcast, agentsList, headId, normName,
   roleNames: () => allRoles().map((r) => r.name),
 });
-scheduler = createScheduler({ db, getChannel, postMessage, systemPost, broadcast, normName, SCHEDULE_CHANNEL });
+scheduler = createScheduler({ db, getChannel, postMessage, systemPost, broadcast, normName, SCHEDULE_CHANNEL, deleteOnceDone: () => getSettings().schedule_autodelete === true });
 { // rooms left from projects deleted before rooms were cleaned up with them
   const known = new Set(projectsList().map((p) => p.name));
   dropProjectRooms(Object.keys(getBaseLayout()?.rooms || {}).filter((k) => k.startsWith('p:') && !known.has(k.slice(2))).map((k) => k.slice(2)));

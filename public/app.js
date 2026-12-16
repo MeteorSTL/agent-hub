@@ -1068,20 +1068,48 @@ const SCHED_TEMPLATES = [
   { key: 'watch', label: '👀 定時檢查：每隔幾小時看某件事有沒有變化', name: '定時檢查', kind: 'interval', every: 180, prompt: '檢查「（在這裡寫要看的東西，例如某個檔案、某個程式的狀態）」，跟上次比有沒有變化。沒有變化就只輸出 [不回覆]；有變化才簡短說明變了什麼。（要看網頁的話，用「🌐 網頁監看」比較省額度）' },
   { key: 'remind', label: '⏰ 提醒我：到時間 @ 我一下', name: '提醒', kind: 'once', worker: '', prompt: '（在這裡寫要提醒的事）' },
 ];
+// 批量刪除: sheet.pick holds the ticked ids (none = not picking); these buttons tick a whole group
+const SCHED_PICKS = [
+  { key: 'done', label: '執行過的一次性', is: (x) => x.kind === 'once' && !x.enabled && !!x.last_run },
+  { key: 'off', label: '所有停用的', is: (x) => !x.enabled },
+  { key: 'all', label: '全部', is: () => true },
+];
 function schedCard(x) {
-  const next = x.enabled && x.next_run ? x.next_run : null;
-  return `<div class="scard${x.enabled ? '' : ' off'}" data-sched="${x.id}"><div class="when">${next ? `<b>${hm(next)}</b>${dayWord(next)}` : '<b>—</b>不會再執行'}</div>
+  const next = x.enabled && x.next_run ? x.next_run : null, pick = sheet?.pick;
+  return `<div class="scard${x.enabled ? '' : ' off'}${pick ? ' pick' : ''}${pick?.has(x.id) ? ' on' : ''}" data-sched="${x.id}">${pick ? `<input type="checkbox" ${pick.has(x.id) ? 'checked' : ''} aria-label="選取「${esc(x.name)}」">` : ''}<div class="when">${next ? `<b>${hm(next)}</b>${dayWord(next)}` : '<b>—</b>不會再執行'}</div>
     <div class="what"><b>${esc(x.name)}</b><div>${esc(schedWhen(x))} · ${x.worker ? '叫 @' + esc(x.worker) : '提醒 @' + esc(x.notify || x.created_by)} · #${esc(x.channel)}</div>
     ${x.watch_url ? `<div>🌐 ${esc(hostOf(x.watch_url))}${x.watch_match ? ` · 只看「${esc(x.watch_match)}」` : ''}${x.watch_checked ? ` · ${esc(ago(x.watch_checked))}看過 ${esc(x.watch_status || '')}` : ' · 還沒看過'}</div>` : ''}
     <div>${x.last_run ? `上次 ${esc(fmtTime(x.last_run))}` : '還沒執行過'}${x.last_msg ? ` · <a href="#" data-slast="${x.last_msg}" data-sch="${esc(x.channel)}">看結果</a>` : ''}</div></div>
-    <div class="sa"><button class="btn sm" data-srun="${x.id}" ${x.enabled ? '' : 'disabled'}>${x.watch_url ? '▶ 看一次' : '▶ 執行'}</button><button class="switch${x.enabled ? ' on' : ''}" data-stoggle="${x.id}" title="${x.enabled ? '停用' : '啟用'}"></button><button class="ib" data-sedit="${x.id}" title="編輯">✏️</button></div></div>`;
+    ${pick ? '' : `<div class="sa"><button class="btn sm" data-srun="${x.id}" ${x.enabled ? '' : 'disabled'}>${x.watch_url ? '▶ 看一次' : '▶ 執行'}</button><button class="switch${x.enabled ? ' on' : ''}" data-stoggle="${x.id}" title="${x.enabled ? '停用' : '啟用'}"></button><button class="ib" data-sedit="${x.id}" title="編輯">✏️</button></div>`}</div>`;
+}
+const schedDelLabel = (n) => (n ? `🗑 刪除 ${n} 個` : '🗑 刪除');
+function schedPickSync() { // after ticking: update the cards in place, so the keyboard focus stays where it is
+  $$('#sheet [data-sched]').forEach((c) => { const on = sheet.pick.has(Number(c.dataset.sched)); c.classList.toggle('on', on); $('input', c).checked = on; });
+  const b = $('#sheet [data-sdel]'); b.disabled = !sheet.pick.size; b.textContent = schedDelLabel(sheet.pick.size);
+}
+async function deletePicked() {
+  const s = sheet, gone = state.schedules.filter((x) => s.pick.has(x.id)), live = gone.filter((x) => x.enabled);
+  const names = (l) => l.slice(0, 8).map((x) => `「${x.name}」`).join('、') + (l.length > 8 ? `…等 ${l.length} 個` : '');
+  if (!gone.length || !confirm(`刪除這 ${gone.length} 個排程？無法復原。\n\n${names(gone)}\n\n${live.length ? `⚠ 其中 ${live.length} 個還在啟用，刪了就不會再執行：${names(live)}\n\n` : ''}對話裡的訊息和結果都會保留。`)) return;
+  try {
+    const ids = gone.map((x) => x.id);
+    await api('POST', '/api/schedules/delete', { ids });
+    state.schedules = state.schedules.filter((x) => !ids.includes(x.id)); s.pick = null;
+  } catch (err) { alert(err.message); }
+  if (sheet === s) renderSheet();
 }
 function sheetSched() {
   const s = sheet;
   if (!s.loaded) { s.loaded = true; Promise.all([api('GET', '/api/schedules').then((l) => { state.schedules = l; }), loadDispatch()]).catch(() => {}).then(() => { if (sheet === s) renderSheet(); }); }
   const list = state.schedules ? [...state.schedules].sort((a, b) => (b.enabled - a.enabled) || ((a.enabled ? a.next_run || Infinity : 0) - (b.enabled ? b.next_run || Infinity : 0)) || a.id - b.id) : null;
-  $('#sheet').innerHTML = `<div class="shead"><h2>⏰ 排程</h2><span class="faint" style="font-size:13px">時間到時在指定對話 @ 派工員去做事，或 @ 你提醒你</span><span class="sp"></span>${chan(SCHED_CH) ? `<button class="btn" data-goch="${SCHED_CH}">💬 #${SCHED_CH}</button>` : ''}<button class="btn pri" data-snew>＋ 新排程</button>${closeBtn}</div>
+  if (s.pick && list) { // some may have been deleted elsewhere meanwhile
+    s.pick = new Set(list.filter((x) => s.pick.has(x.id)).map((x) => x.id));
+    if (!list.length) s.pick = null;
+  }
+  $('#sheet').innerHTML = `<div class="shead"><h2>⏰ 排程</h2><span class="faint" style="font-size:13px">時間到時在指定對話 @ 派工員去做事，或 @ 你提醒你</span><span class="sp"></span>${chan(SCHED_CH) ? `<button class="btn" data-goch="${SCHED_CH}">💬 #${SCHED_CH}</button>` : ''}${list?.length && !s.pick ? '<button class="btn" data-spick>🗑 批量刪除</button>' : ''}<button class="btn pri" data-snew>＋ 新排程</button>${closeBtn}</div>
+    ${s.pick ? `<div class="spick"><span>勾選要刪除的排程，或一次選：</span><div class="ntabs">${SCHED_PICKS.map((p) => { const n = list.filter(p.is).length; return `<button data-spickall="${p.key}" ${n ? '' : 'disabled'}>${p.label} ${n}</button>`; }).join('')}</div><span class="sp"></span><button class="btn" data-spickend>取消</button><button class="btn warn" data-sdel ${s.pick.size ? '' : 'disabled'}>${schedDelLabel(s.pick.size)}</button></div>` : ''}
     <div class="sbody">${state.dispatch && !state.dispatch.enabled ? '<div class="banner">⚠ 派工員目前關閉：排程時間到只會貼出訊息，不會有人去做。到「🤖 派工員」打開。</div>' : ''}
+    ${s.pick ? '' : `<label class="sopt"><input type="checkbox" data-sauto ${state.settings.schedule_autodelete === true ? 'checked' : ''}><span>一次性排程執行後自動刪除<small>只影響之後執行的；已經執行過的請用「🗑 批量刪除」。對話裡的訊息和結果都會保留。</small></span></label>`}
     <div class="slist">${list === null ? '<div class="nempty">讀取中…</div>' : list.length ? list.map(schedCard).join('') : '<div class="nempty">還沒有排程。按「＋ 新排程」，可以從範本開始。</div>'}</div></div>`;
 }
 function editSchedule(s) {
@@ -1281,6 +1309,15 @@ $('#sheet').addEventListener('click', async (e) => {
   if (at('[data-snew]')) { if (!state.dispatch) await loadDispatch(); return editSchedule(null); }
   if ((b = at('[data-sedit]'))) { if (!state.dispatch) await loadDispatch(); return editSchedule(state.schedules.find((x) => x.id === Number(b.dataset.sedit))); }
   if ((b = at('[data-slast]'))) { e.preventDefault(); return jumpToMessage(b.dataset.sch, Number(b.dataset.slast)); }
+  if (at('[data-spick]')) { sheet.pick = new Set(); return renderSheet(); }
+  if (at('[data-spickend]')) { sheet.pick = null; return renderSheet(); }
+  if ((b = at('[data-spickall]'))) { const p = SCHED_PICKS.find((x) => x.key === b.dataset.spickall); sheet.pick = new Set(state.schedules.filter(p.is).map((x) => x.id)); return schedPickSync(); }
+  if (at('[data-sdel]')) return deletePicked();
+  if (sheet.pick && (b = at('[data-sched]'))) { const id = Number(b.dataset.sched); if (!sheet.pick.delete(id)) sheet.pick.add(id); return schedPickSync(); }
+  if ((b = at('[data-sauto]'))) {
+    try { state.settings = await api('POST', '/api/settings', { schedule_autodelete: b.checked }); } catch (err) { b.checked = !b.checked; alert(err.message); }
+    return;
+  }
   if ((b = at('[data-srun]'))) {
     const was = b.textContent; b.disabled = true; b.textContent = '…';
     try { const r = await api('POST', '/api/schedules/run', { id: Number(b.dataset.srun) }); b.textContent = r.watch ? (r.message ? '✓ 有變化' : r.watch.startsWith('讀不到') ? '✗ 讀不到' : '✓ 沒變化') : '✓ 已發出'; }
@@ -1957,7 +1994,7 @@ function connect() {
     state.tasks = state.tasks.filter((t) => !t.project || d.some((p) => p.name === t.project)); // deleted with the project
     renderChatBits(); renderSheet();
   });
-  on('settings', (d) => { state.settings = d; });
+  on('settings', (d) => { state.settings = d; const b = $('#sheet [data-sauto]'); if (b) b.checked = d.schedule_autodelete === true; });
   on('schedules', (d) => { state.schedules = d; if (sheet?.name === 'sched') renderSheet(); });
   on('dispatch', (d) => { state.dispatch = d; renderRoster(); if (sheet?.name === 'workers') { loadMemory().then(() => sheet?.name === 'workers' && renderSheet()); renderSheet(); } });
   on('base_layout', () => {}); // the office keeps its own copy (forwarded by on())
